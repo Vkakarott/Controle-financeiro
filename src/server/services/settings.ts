@@ -1,9 +1,62 @@
-import { MIN_INVOICE_START_DAY } from "@/domain/invoice-period";
-import type { Tx } from "@/server/commands/run-command";
+import { deltaForTargetBalance } from "@/domain/balance";
+import { isIsoDate, type IsoDate } from "@/domain/date";
+import { isValidInvoiceStartDay, MIN_INVOICE_START_DAY } from "@/domain/invoice-period";
+import { isCents, type Cents } from "@/domain/money";
+import { fail, ok, type Result } from "@/domain/result";
+import type { PrismaClient } from "@/generated/prisma/client";
+import { runCommand, type CommandReceipt, type Tx } from "@/server/commands/run-command";
+import { fromIso } from "@/server/mappers";
+import { balancesOf, loadMoneyState } from "./ledger-state";
 
 const SETTINGS_ID = "singleton";
+
+type Receipt<T> = Promise<Result<CommandReceipt<T>>>;
 
 export async function getInvoiceStartDay(tx: Tx): Promise<number> {
   const settings = await tx.settings.findUnique({ where: { id: SETTINGS_ID } });
   return settings?.invoiceStartDay ?? MIN_INVOICE_START_DAY;
+}
+
+// Only invoices created from now on use the new day; existing ones keep their periods.
+export function setInvoiceStartDay(db: PrismaClient, key: string, day: number): Receipt<{ day: number }> {
+  return runCommand(db, key, async (tx) => {
+    if (!isValidInvoiceStartDay(day)) return fail("invalid_start_day", "O dia de início da fatura deve ser de 1 a 28.");
+    await tx.settings.upsert({ where: { id: SETTINGS_ID }, update: { invoiceStartDay: day }, create: { invoiceStartDay: day } });
+    return ok({ type: "settings.invoice_start_day_set", payload: { day }, result: { day } });
+  });
+}
+
+function checkOpening(balanceCents: Cents, date: IsoDate): Result<true> {
+  if (!Number.isSafeInteger(balanceCents)) return fail("invalid_amount", "Saldo inválido.");
+  return isIsoDate(date) ? ok(true) : fail("invalid_date", "Data inválida.");
+}
+
+// The real account balance on a given day, informed by the owner. It can only be set once;
+// later corrections go through adjustRealBalance so the history stays explainable.
+export function setOpeningBalance(db: PrismaClient, key: string, input: { balanceCents: Cents; date: IsoDate }): Receipt<{ balanceCents: Cents }> {
+  return runCommand(db, key, async (tx) => {
+    const valid = checkOpening(input.balanceCents, input.date);
+    if (!valid.ok) return valid;
+    const current = await tx.settings.findUnique({ where: { id: SETTINGS_ID } });
+    if (current?.openingBalanceCents != null) return fail("opening_balance_already_set", "O saldo inicial já foi informado. Use um ajuste de saldo.");
+
+    const data = { openingBalanceCents: input.balanceCents, openingDate: fromIso(input.date) };
+    await tx.settings.upsert({ where: { id: SETTINGS_ID }, update: data, create: data });
+    return ok({ type: "settings.opening_balance_set", payload: input, result: { balanceCents: input.balanceCents } });
+  });
+}
+
+// "My real balance is R$ X": records the difference as a dated adjustment instead of rewriting history.
+export function adjustRealBalance(db: PrismaClient, key: string, input: { targetCents: Cents; date: IsoDate; reason?: string }): Receipt<{ deltaCents: Cents }> {
+  return runCommand(db, key, async (tx) => {
+    if (!isCents(input.targetCents)) return fail("invalid_amount", "Saldo inválido.");
+    if (!isIsoDate(input.date)) return fail("invalid_date", "Data inválida.");
+    const balances = balancesOf(await loadMoneyState(tx));
+    if (!balances.ok) return balances;
+
+    const deltaCents = deltaForTargetBalance(balances.value.realCents, input.targetCents);
+    if (deltaCents === 0) return fail("no_adjustment_needed", "O saldo informado já é o saldo atual.");
+    await tx.balanceAdjustment.create({ data: { date: fromIso(input.date), deltaCents, reason: input.reason ?? null } });
+    return ok({ type: "balance.adjusted", payload: { ...input, deltaCents }, result: { deltaCents } });
+  });
 }
