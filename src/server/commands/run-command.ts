@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { fail, ok, type Result } from "@/domain/result";
 
@@ -67,4 +68,27 @@ export async function runCommand<T>(
     if (error instanceof Rejected) return fail(error.code, error.message);
     throw error;
   }
+}
+
+export interface MaintenanceOutcome<T> {
+  type: string;
+  payload: Prisma.InputJsonValue;
+  result: T;
+  changed: boolean; // only changes are recorded in the ledger
+}
+
+// For work the system triggers by itself (e.g. creating the invoices that are missing). It takes the
+// same lock as commands but has no idempotency key: it is safe to run any number of times because
+// the work itself is idempotent. A ledger event is written only when something actually changed.
+export async function runMaintenance<T>(db: PrismaClient, fn: (tx: Tx) => Promise<MaintenanceOutcome<T>>): Promise<T> {
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${COMMAND_LOCK_ID})`;
+    const { type, payload, result, changed } = await fn(tx);
+    if (changed) {
+      await tx.ledgerEvent.create({
+        data: { idempotencyKey: `maintenance:${randomUUID()}`, type, payload: { data: payload, result: result as Prisma.InputJsonValue } },
+      });
+    }
+    return result;
+  });
 }
