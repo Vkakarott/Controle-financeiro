@@ -1,0 +1,114 @@
+import type { IsoDate } from "@/domain/date";
+import type { Cents } from "@/domain/money";
+import { fail, ok, type Result } from "@/domain/result";
+import { checkPayableToday, validateExpenseInput, validatePayment, type ExpenseInput } from "@/domain/validation";
+import type { PrismaClient } from "@/generated/prisma/client";
+import { runCommand, type CommandReceipt, type Tx } from "@/server/commands/run-command";
+import { fromIso, fromIsoOrNull, toDomainExpense } from "@/server/mappers";
+import { checkCategory } from "./categories";
+import { resolveInvoiceId } from "./invoices";
+
+export type CreateExpenseInput = Omit<ExpenseInput, "invoiceId"> & { invoiceId?: string };
+export type UpdateExpenseInput = Partial<CreateExpenseInput>;
+
+export interface PayExpenseInput {
+  expenseId: string;
+  paidAt: IsoDate;
+  paidCents?: Cents; // defaults to the expense amount
+  force?: boolean; // pay even before the release date
+}
+
+type Receipt<T> = Promise<Result<CommandReceipt<T>>>;
+
+async function loadExpense(tx: Tx, id: string) {
+  const row = await tx.expense.findFirst({ where: { id, deletedAt: null } });
+  return row ? ok(row) : fail("expense_not_found", "Despesa não encontrada.");
+}
+
+export function createExpense(db: PrismaClient, key: string, input: CreateExpenseInput): Receipt<{ id: string }> {
+  return runCommand(db, key, async (tx) => {
+    const valid = validateExpenseInput({ ...input, invoiceId: input.invoiceId ?? "pending" });
+    if (!valid.ok) return valid;
+    const invoice = await resolveInvoiceId(tx, input.invoiceId, valid.value.dueDate);
+    if (!invoice.ok) return invoice;
+    const category = await checkCategory(tx, valid.value.categoryId);
+    if (!category.ok) return category;
+
+    const { name, amountCents, categoryId, availableFrom, dueDate, priority } = valid.value;
+    const row = await tx.expense.create({
+      data: { name, amountCents, categoryId, priority, invoiceId: invoice.value, dueDate: fromIso(dueDate), availableFrom: fromIsoOrNull(availableFrom) },
+    });
+    return ok({ type: "expense.created", payload: { id: row.id, ...valid.value, invoiceId: invoice.value }, result: { id: row.id } });
+  });
+}
+
+// Changing the due date does not move the expense to another invoice; pass `invoiceId` to do that.
+export function updateExpense(db: PrismaClient, key: string, id: string, changes: UpdateExpenseInput): Receipt<{ id: string }> {
+  return runCommand(db, key, async (tx) => {
+    const found = await loadExpense(tx, id);
+    if (!found.ok) return found;
+    if (found.value.status === "paid") return fail("expense_paid", "Despesa já paga não pode ser alterada.");
+
+    const current = toDomainExpense(found.value);
+    const merged = { ...current, ...definedOnly(changes) };
+    const valid = validateExpenseInput(merged);
+    if (!valid.ok) return valid;
+    const invoice = await resolveInvoiceId(tx, changes.invoiceId, valid.value.dueDate);
+    if (!invoice.ok) return invoice;
+    const category = await checkCategory(tx, valid.value.categoryId);
+    if (!category.ok) return category;
+
+    const { name, amountCents, categoryId, availableFrom, dueDate, priority } = valid.value;
+    await tx.expense.update({
+      where: { id },
+      data: { name, amountCents, categoryId, priority, invoiceId: invoice.value, dueDate: fromIso(dueDate), availableFrom: fromIsoOrNull(availableFrom) },
+    });
+    return ok({ type: "expense.updated", payload: { id, changes: definedOnly(changes) as Record<string, string | number | null> }, result: { id } });
+  });
+}
+
+function definedOnly<T extends object>(value: T): Partial<T> {
+  return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as Partial<T>;
+}
+
+export function deleteExpense(db: PrismaClient, key: string, id: string): Receipt<{ id: string }> {
+  return runCommand(db, key, async (tx) => {
+    const found = await loadExpense(tx, id);
+    if (!found.ok) return found;
+    if (found.value.status === "paid") return fail("expense_paid", "Despesa já paga não pode ser excluída.");
+
+    await releaseReservations(tx, id);
+    await tx.expense.update({ where: { id }, data: { deletedAt: new Date() } });
+    return ok({ type: "expense.deleted", payload: { id }, result: { id } });
+  });
+}
+
+async function releaseReservations(tx: Tx, expenseId: string): Promise<void> {
+  await tx.reservation.updateMany({
+    where: { expenseId, status: "active" },
+    data: { status: "released", releasedAt: new Date() },
+  });
+}
+
+// Paying consumes the reservations of the expense. It never checks the account balance: the real
+// balance may legitimately go below zero, and refusing a payment that already happened helps nobody.
+export function payExpense(db: PrismaClient, key: string, input: PayExpenseInput): Receipt<{ id: string; paidCents: Cents }> {
+  return runCommand(db, key, async (tx) => {
+    const found = await loadExpense(tx, input.expenseId);
+    if (!found.ok) return found;
+
+    const expense = toDomainExpense(found.value);
+    const paidCents = input.paidCents ?? expense.amountCents;
+    const valid = validatePayment(expense, paidCents, input.paidAt);
+    if (!valid.ok) return valid;
+    const payable = input.force ? ok(true as const) : checkPayableToday(expense, input.paidAt);
+    if (!payable.ok) return payable;
+
+    await tx.expense.update({
+      where: { id: expense.id },
+      data: { status: "paid", paidCents, paidAt: fromIso(input.paidAt) },
+    });
+    await releaseReservations(tx, expense.id);
+    return ok({ type: "expense.paid", payload: { id: expense.id, paidCents, paidAt: input.paidAt }, result: { id: expense.id, paidCents } });
+  });
+}
