@@ -59,13 +59,6 @@ export default function SignInPage() {
         >
           Entrar
         </button>
-        <button
-          type="button"
-          onClick={() => window.location.href = '/register'}
-          className="flex w-min text-nowrap m-auto text-sm text-[var(--text-button)]"
-        >
-          Registrar-se
-        </button>
       </form>
     </main>
   );

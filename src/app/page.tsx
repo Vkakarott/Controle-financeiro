@@ -1,17 +1,17 @@
-import React from "react";
-import { auth } from "@/auth";
 import { redirect } from "next/navigation";
-import { UserProvider } from "@/context/UserContext";
-
-import Main from "@/components/Main";
+import { auth } from "@/auth";
+import { ModeToggle } from "@/components/ToggleTheme";
 
 export default async function Page() {
   const session = await auth();
-  if (!session) redirect("/api/auth/signin");
+  if (!session) redirect("/signin");
 
-  return(
-    <UserProvider email={session.user?.email || ""}>
-      <Main />
-    </UserProvider>
-  )
+  return (
+    <main className="flex min-h-screen flex-col">
+      <ModeToggle />
+      <section className="flex flex-1 items-center justify-center">
+        <h1 className="text-xl font-semibold">Painel financeiro em construção</h1>
+      </section>
+    </main>
+  );
 }

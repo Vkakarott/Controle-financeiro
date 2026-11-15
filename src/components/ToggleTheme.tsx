@@ -8,10 +8,6 @@ import Button from "./Button";
 export function ModeToggle() {
     const { theme, setTheme } = useTheme();
 
-    React.useEffect(() => {
-        console.log("Current theme:", theme);
-    }, [theme]);
-
     const toggleTheme = () => {
         setTheme(theme === "dark" ? "light" : "dark");
     };
