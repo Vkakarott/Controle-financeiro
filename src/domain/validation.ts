@@ -1,0 +1,122 @@
+import { isIsoDate, type IsoDate } from "./date";
+import { isCents, type Cents } from "./money";
+import { fail, ok, type DomainError, type Result } from "./result";
+import { PRIORITIES, type Expense, type Income, type Invoice, type Priority } from "./types";
+
+export interface ExpenseInput {
+  name: string;
+  amountCents: Cents;
+  categoryId?: string | null;
+  availableFrom?: IsoDate | null;
+  dueDate: IsoDate;
+  priority?: Priority;
+  invoiceId: string;
+}
+
+export interface IncomeInput {
+  name: string;
+  amountCents: Cents;
+  categoryId?: string | null;
+  expectedDate: IsoDate;
+  invoiceId: string;
+}
+
+type Check = DomainError | null;
+
+const error = (code: string, message: string): DomainError => ({ code, message });
+
+function checkName(name: string): Check {
+  return name.trim() === "" ? error("name_required", "Informe um nome.") : null;
+}
+
+function checkPositiveCents(value: unknown, code = "invalid_amount"): Check {
+  return isCents(value) && value > 0 ? null : error(code, "O valor deve ser maior que zero.");
+}
+
+function checkDate(value: unknown, code: string, label: string): Check {
+  return isIsoDate(value) ? null : error(code, `${label} inválida.`);
+}
+
+function firstError(checks: Check[]): DomainError | null {
+  return checks.find((check) => check !== null) ?? null;
+}
+
+function checkAvailability(availableFrom: IsoDate | null | undefined, dueDate: IsoDate): Check {
+  if (availableFrom == null) return null;
+  if (!isIsoDate(availableFrom)) return error("invalid_available_from", "Data de liberação inválida.");
+  return isIsoDate(dueDate) && availableFrom > dueDate
+    ? error("available_after_due", "A data de liberação não pode ser depois do vencimento.")
+    : null;
+}
+
+export function validateExpenseInput(input: ExpenseInput): Result<Required<ExpenseInput>> {
+  const priority = input.priority ?? "none";
+  const problem = firstError([
+    checkName(input.name),
+    checkPositiveCents(input.amountCents),
+    checkDate(input.dueDate, "invalid_due_date", "Data de vencimento"),
+    checkAvailability(input.availableFrom, input.dueDate),
+    PRIORITIES.includes(priority) ? null : error("invalid_priority", "Prioridade inválida."),
+    input.invoiceId ? null : error("invoice_required", "Informe a fatura."),
+  ]);
+  if (problem) return fail(problem.code, problem.message);
+
+  return ok({
+    ...input,
+    name: input.name.trim(),
+    categoryId: input.categoryId ?? null,
+    availableFrom: input.availableFrom ?? null,
+    priority,
+  });
+}
+
+export function validateIncomeInput(input: IncomeInput): Result<Required<IncomeInput>> {
+  const problem = firstError([
+    checkName(input.name),
+    checkPositiveCents(input.amountCents),
+    checkDate(input.expectedDate, "invalid_expected_date", "Data prevista"),
+    input.invoiceId ? null : error("invoice_required", "Informe a fatura."),
+  ]);
+  if (problem) return fail(problem.code, problem.message);
+
+  return ok({ ...input, name: input.name.trim(), categoryId: input.categoryId ?? null });
+}
+
+export function validatePayment(expense: Expense, paidCents: Cents, paidAt: IsoDate): Result<true> {
+  const problem = firstError([
+    expense.status === "paid" ? error("already_paid", "Esta despesa já está paga.") : null,
+    checkPositiveCents(paidCents, "invalid_paid_amount"),
+    checkDate(paidAt, "invalid_paid_at", "Data do pagamento"),
+  ]);
+  return problem ? fail(problem.code, problem.message) : ok(true);
+}
+
+export function validateReceipt(income: Income, receivedCents: Cents, receivedAt: IsoDate): Result<true> {
+  const problem = firstError([
+    income.status === "received" ? error("already_received", "Esta entrada já foi recebida.") : null,
+    checkPositiveCents(receivedCents, "invalid_received_amount"),
+    checkDate(receivedAt, "invalid_received_at", "Data do recebimento"),
+  ]);
+  return problem ? fail(problem.code, problem.message) : ok(true);
+}
+
+// An expense that is not yet released can still be paid, but only on purpose: callers decide.
+export function checkPayableToday(expense: Expense, today: IsoDate): Result<true> {
+  if (expense.availableFrom !== null && expense.availableFrom > today) {
+    return fail("not_yet_available", `Esta despesa só pode ser paga a partir de ${expense.availableFrom}.`);
+  }
+  return ok(true);
+}
+
+export function validateInvoices(invoices: readonly Invoice[]): Result<true> {
+  const sorted = [...invoices].sort((a, b) => a.periodStart.localeCompare(b.periodStart));
+  for (const [index, invoice] of sorted.entries()) {
+    if (!isIsoDate(invoice.periodStart) || !isIsoDate(invoice.periodEnd) || invoice.periodStart > invoice.periodEnd) {
+      return fail("invalid_invoice_period", "Período de fatura inválido.");
+    }
+    if (index > 0 && sorted[index - 1].periodEnd >= invoice.periodStart) {
+      return fail("overlapping_invoices", "Faturas não podem se sobrepor.");
+    }
+  }
+  return ok(true);
+}
