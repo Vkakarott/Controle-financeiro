@@ -81,6 +81,19 @@ describe("updateExpense", () => {
     expect(row).toMatchObject({ name: "Aluguel novo", priority: "high", amountCents: 150_000 });
   });
 
+  it("keeps the invoice when the due date changes, and moves it only when asked", async () => {
+    const id = await create("c1", { dueDate: "2026-11-10" });
+    await create("c2", { dueDate: "2026-12-10" });
+    const december = await prisma.invoice.findFirstOrThrow({ where: { periodStart: new Date("2026-12-01T00:00:00Z") } });
+    const november = await prisma.invoice.findFirstOrThrow({ where: { periodStart: new Date("2026-11-01T00:00:00Z") } });
+
+    await updateExpense(prisma, "u1", id, { dueDate: "2026-12-02" });
+    expect((await prisma.expense.findUniqueOrThrow({ where: { id } })).invoiceId).toBe(november.id);
+
+    await updateExpense(prisma, "u2", id, { invoiceId: december.id });
+    expect((await prisma.expense.findUniqueOrThrow({ where: { id } })).invoiceId).toBe(december.id);
+  });
+
   it("revalidates the merged result", async () => {
     const id = await create("c1", { dueDate: "2026-11-10" });
     const result = await updateExpense(prisma, "u1", id, { availableFrom: "2026-11-20" });

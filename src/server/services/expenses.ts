@@ -53,7 +53,7 @@ export function updateExpense(db: PrismaClient, key: string, id: string, changes
     const merged = { ...current, ...definedOnly(changes) };
     const valid = validateExpenseInput(merged);
     if (!valid.ok) return valid;
-    const invoice = await resolveInvoiceId(tx, changes.invoiceId, valid.value.dueDate);
+    const invoice = await resolveInvoiceId(tx, changes.invoiceId ?? found.value.invoiceId, valid.value.dueDate);
     if (!invoice.ok) return invoice;
     const category = await checkCategory(tx, valid.value.categoryId);
     if (!category.ok) return category;
