@@ -2,11 +2,13 @@
 
 import { signIn } from "next-auth/react";
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { yupResolver } from '@hookform/resolvers/yup';
 import * as yup from "yup";
 
 export default function SignInPage() {
+  const router = useRouter();
   const [error, setError] = useState<string | null>(null);
 
   const schema = yup.object().shape({
@@ -29,7 +31,8 @@ export default function SignInPage() {
         setError("Credenciais Invalidas!" as string);
         alert(error);
     } else {
-        window.location.href = "/";
+        router.push("/");
+        router.refresh();
     }
 };
 
