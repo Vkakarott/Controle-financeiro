@@ -15,3 +15,182 @@ model User {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
+
+enum Priority {
+  high
+  normal
+  low
+  none
+}
+
+enum ExpenseStatus {
+  pending
+  paid
+}
+
+enum IncomeStatus {
+  receivable
+  received
+}
+
+enum ReservationStatus {
+  active
+  released
+}
+
+enum EntryKind {
+  income
+  expense
+}
+
+// Single row (id "singleton"). The opening balance stays null until the owner informs it.
+model Settings {
+  id                  String    @id @default("singleton")
+  invoiceStartDay     Int       @default(1)
+  openingBalanceCents Int?
+  openingDate         DateTime? @db.Date
+  updatedAt           DateTime  @updatedAt
+}
+
+model Category {
+  id        String    @id @default(cuid())
+  name      String    @unique
+  createdAt DateTime  @default(now())
+  deletedAt DateTime?
+
+  expenses         Expense[]
+  incomes          Income[]
+  templates        RecurringTemplate[]
+  installmentPlans InstallmentPlan[]
+}
+
+model Invoice {
+  id          String   @id @default(cuid())
+  periodStart DateTime @unique @db.Date
+  periodEnd   DateTime @db.Date
+  createdAt   DateTime @default(now())
+
+  expenses Expense[]
+  incomes  Income[]
+}
+
+model RecurringTemplate {
+  id                     String    @id @default(cuid())
+  kind                   EntryKind
+  name                   String
+  amountCents            Int
+  categoryId             String?
+  dayOfMonth             Int
+  priority               Priority  @default(none)
+  availableDaysBeforeDue Int?
+  startDate              DateTime? @db.Date
+  months                 Int?
+  createdAt              DateTime  @default(now())
+  deletedAt              DateTime?
+
+  category Category? @relation(fields: [categoryId], references: [id])
+  expenses Expense[]
+  incomes  Income[]
+}
+
+model InstallmentPlan {
+  id                String    @id @default(cuid())
+  description       String
+  amountCents       Int
+  totalInstallments Int
+  firstInvoiceStart DateTime  @db.Date
+  categoryId        String?
+  dayOfMonth        Int
+  priority          Priority  @default(none)
+  createdAt         DateTime  @default(now())
+  deletedAt         DateTime?
+
+  category Category? @relation(fields: [categoryId], references: [id])
+  expenses Expense[]
+}
+
+model Expense {
+  id                String        @id @default(cuid())
+  name              String
+  amountCents       Int
+  categoryId        String?
+  availableFrom     DateTime?     @db.Date
+  dueDate           DateTime      @db.Date
+  priority          Priority      @default(none)
+  status            ExpenseStatus @default(pending)
+  paidCents         Int?
+  paidAt            DateTime?     @db.Date
+  invoiceId         String
+  templateId        String?
+  installmentPlanId String?
+  installmentNumber Int?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  deletedAt         DateTime?
+
+  invoice         Invoice            @relation(fields: [invoiceId], references: [id])
+  category        Category?          @relation(fields: [categoryId], references: [id])
+  template        RecurringTemplate? @relation(fields: [templateId], references: [id])
+  installmentPlan InstallmentPlan?   @relation(fields: [installmentPlanId], references: [id])
+  reservations    Reservation[]
+
+  @@unique([templateId, invoiceId])
+  @@unique([installmentPlanId, installmentNumber])
+  @@index([invoiceId])
+  @@index([status, dueDate])
+}
+
+model Income {
+  id            String       @id @default(cuid())
+  name          String
+  amountCents   Int
+  categoryId    String?
+  expectedDate  DateTime     @db.Date
+  status        IncomeStatus @default(receivable)
+  receivedCents Int?
+  receivedAt    DateTime?    @db.Date
+  invoiceId     String
+  templateId    String?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  deletedAt     DateTime?
+
+  invoice  Invoice            @relation(fields: [invoiceId], references: [id])
+  category Category?          @relation(fields: [categoryId], references: [id])
+  template RecurringTemplate? @relation(fields: [templateId], references: [id])
+
+  @@unique([templateId, invoiceId])
+  @@index([invoiceId])
+}
+
+model Reservation {
+  id          String            @id @default(cuid())
+  expenseId   String
+  amountCents Int
+  status      ReservationStatus @default(active)
+  createdAt   DateTime          @default(now())
+  releasedAt  DateTime?
+
+  expense Expense @relation(fields: [expenseId], references: [id])
+
+  @@index([expenseId])
+}
+
+// Manual correction of the real balance (the owner states the real amount; the delta is stored).
+model BalanceAdjustment {
+  id         String   @id @default(cuid())
+  date       DateTime @db.Date
+  deltaCents Int
+  reason     String?
+  createdAt  DateTime @default(now())
+}
+
+// Append-only log of every command. `idempotencyKey` makes a repeated command a no-op.
+model LedgerEvent {
+  id             String   @id @default(cuid())
+  seq            Int      @unique @default(autoincrement())
+  idempotencyKey String   @unique
+  type           String
+  payload        Json
+  createdAt      DateTime @default(now())
+}
