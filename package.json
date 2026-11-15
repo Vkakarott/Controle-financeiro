@@ -9,6 +9,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
+    "seed:owner": "tsx scripts/seed-owner.ts",
     "postinstall": "prisma generate"
   },
   "dependencies": {
@@ -46,6 +47,7 @@
     "postcss": "^8",
     "prisma": "^7.10.1",
     "tailwindcss": "^3.4.1",
+    "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "vitest": "^5.1.0"
   }
