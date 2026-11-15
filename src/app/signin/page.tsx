@@ -1,68 +1,71 @@
-"use client"
+"use client";
 
-import { signIn } from "next-auth/react";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { signIn } from "next-auth/react";
 import { useForm } from "react-hook-form";
-import { yupResolver } from '@hookform/resolvers/yup';
-import * as yup from "yup";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+
+const schema = z.object({
+  email: z.email("E-mail inválido."),
+  password: z.string().min(1, "Digite a senha."),
+});
+
+type SignInForm = z.infer<typeof schema>;
 
 export default function SignInPage() {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<SignInForm>({ resolver: zodResolver(schema) });
 
-  const schema = yup.object().shape({
-    email: yup.string().email("Email invalido!").required("Digite um email!"),
-    password: yup.string().required("Defina uma senha!"),
-  });
-
-  const { register, handleSubmit, formState: { errors } } = useForm({ resolver: yupResolver(schema) });
-
-  const onSubmit = async (data: { email: string; password: string}) => {
+  const onSubmit = async (data: SignInForm) => {
     setError(null);
+    const result = await signIn("credentials", { redirect: false, ...data });
 
-    const result = await signIn("credentials", {
-        redirect: false,
-        email: data.email,
-        password: data.password,
-    });
-
-    if (result && result.error) {
-        setError("Credenciais Invalidas!" as string);
-        alert(error);
-    } else {
-        router.push("/");
-        router.refresh();
+    if (result?.error) {
+      setError("E-mail ou senha incorretos.");
+      return;
     }
-};
+    router.push("/");
+    router.refresh();
+  };
 
   return (
-    <main className="flex rounded-3xl border border-[var(--zinc)] shadow-md flex-col items-center justify-center px-24 py-12 bg-[var(--background1)]">
-      <h1 className="text-2xl mb-7 font-semibold">Entrar</h1>
-      <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col">
-        <input
-          type="text"
-          placeholder="email"
-          {...register("email")}
-          className="px-4 py-2 bg-transparent border border-[var(--zinc)] rounded-md shadow-md"
-          required
-        />
-        {errors.email && <p className="text-[var(--text-error)] text-xs">{errors.email.message}</p>}
-        <input
-          type="password"
-          placeholder="Password"
-          {...register("password")}
-          className="px-4 py-2 bg-transparent border border-[var(--zinc)] mt-4 rounded-md shadow-md"
-          required
-        />
-        {errors.password && <p className="text-[var(--text-error)] text-xs">{errors.password.message}</p>}
-        <button
-          type="submit"
-          className="py-1 text-[var(--zinc)] bg-[var(--primary-color)] rounded my-4"
-        >
-          Entrar
-        </button>
-      </form>
+    <main className="flex min-h-screen items-center justify-center">
+      <div className="flex flex-col items-center rounded-3xl border border-[var(--zinc)] bg-[var(--background1)] px-24 py-12 shadow-md">
+        <h1 className="mb-7 text-2xl font-semibold">Entrar</h1>
+        <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col" noValidate>
+          <input
+            type="email"
+            placeholder="E-mail"
+            autoComplete="username"
+            {...register("email")}
+            className="rounded-md border border-[var(--zinc)] bg-transparent px-4 py-2 shadow-md"
+          />
+          {errors.email && <p className="text-xs text-[var(--text-error)]">{errors.email.message}</p>}
+          <input
+            type="password"
+            placeholder="Senha"
+            autoComplete="current-password"
+            {...register("password")}
+            className="mt-4 rounded-md border border-[var(--zinc)] bg-transparent px-4 py-2 shadow-md"
+          />
+          {errors.password && <p className="text-xs text-[var(--text-error)]">{errors.password.message}</p>}
+          {error && <p className="mt-2 text-xs text-[var(--text-error)]">{error}</p>}
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="my-4 rounded bg-[var(--primary-color)] py-1 text-[var(--zinc)] disabled:opacity-60"
+          >
+            Entrar
+          </button>
+        </form>
+      </div>
     </main>
   );
 }
