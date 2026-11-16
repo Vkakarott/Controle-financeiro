@@ -10,10 +10,12 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "seed:owner": "tsx scripts/seed-owner.ts",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "token": "tsx scripts/token.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.6",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "@radix-ui/react-popover": "^1.1.2",

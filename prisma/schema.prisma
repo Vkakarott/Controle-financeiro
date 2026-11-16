@@ -195,3 +195,15 @@ model LedgerEvent {
   payload        Json
   createdAt      DateTime @default(now())
 }
+
+// Personal access token for the MCP endpoint. Only the SHA-256 of the secret is stored; the
+// secret is shown once, when the token is created. `prefix` helps recognize a token in lists.
+model AccessToken {
+  id         String    @id @default(cuid())
+  name       String
+  tokenHash  String    @unique
+  prefix     String
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+}
