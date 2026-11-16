@@ -52,9 +52,10 @@ model Settings {
   updatedAt           DateTime  @updatedAt
 }
 
+// `name` is unique ignoring case through a SQL index on lower(name) (migration category_name_ci).
 model Category {
   id        String    @id @default(cuid())
-  name      String    @unique
+  name      String
   createdAt DateTime  @default(now())
   deletedAt DateTime?
 

@@ -27,6 +27,12 @@ async function expenseData(overrides: Record<string, unknown> = {}) {
 }
 
 describe("database constraints", () => {
+  it("keeps category names unique regardless of case", async () => {
+    await prisma.category.create({ data: { name: "Casa" } });
+    await expect(prisma.category.create({ data: { name: "CASA" } })).rejects.toThrow();
+    await expect(prisma.category.create({ data: { name: "Lazer" } })).resolves.toBeDefined();
+  });
+
   it("rejects non-positive amounts", async () => {
     await expect(prisma.expense.create({ data: await expenseData({ amountCents: 0 }) })).rejects.toThrow();
     await expect(
