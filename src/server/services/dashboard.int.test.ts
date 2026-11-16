@@ -96,6 +96,8 @@ describe("getDashboard", () => {
       ["Internet", 4_000],
       ["Netflix", 0],
     ]);
+    const internet = open.selected?.expenses.find((e) => e.name === "Internet");
+    expect(internet?.activeReservations).toEqual([{ id: expect.any(String), expenseId: internet?.id, amountCents: 4_000, status: "active" }]);
 
     const settled = open.invoiceOptions.find((o) => o.label === "2026-09");
     const september = await getDashboard(prisma, TODAY, { invoiceId: settled?.invoiceId });

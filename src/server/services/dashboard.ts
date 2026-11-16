@@ -12,7 +12,7 @@ import type { Cents } from "@/domain/money";
 import { projectInvoices, type ProjectionRow } from "@/domain/projection";
 import { reservedForExpense } from "@/domain/balance";
 import { compareByDueThenPriority, upcomingDues, type UpcomingItem } from "@/domain/upcoming";
-import type { Expense, Income, Invoice } from "@/domain/types";
+import type { Expense, Income, Invoice, Reservation } from "@/domain/types";
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import type { Tx } from "@/server/commands/run-command";
 import { toDomainInvoice, toDomainPlan, toDomainTemplate } from "@/server/mappers";
@@ -31,7 +31,7 @@ export interface InvoiceOption {
 
 export interface InvoiceDetail {
   summary: InvoiceSummary;
-  expenses: (Expense & { reservedCents: Cents })[];
+  expenses: (Expense & { reservedCents: Cents; activeReservations: Reservation[] })[];
   incomes: Income[];
 }
 
@@ -66,7 +66,11 @@ function detailFor(summary: InvoiceSummary, state: MoneyState): InvoiceDetail {
   const expenses = state.expenses
     .filter((e) => e.invoiceId === summary.invoiceId)
     .sort(compareByDueThenPriority)
-    .map((e) => ({ ...e, reservedCents: reservedForExpense(e.id, state.reservations) }));
+    .map((e) => ({
+      ...e,
+      reservedCents: reservedForExpense(e.id, state.reservations),
+      activeReservations: state.reservations.filter((r) => r.expenseId === e.id && r.status === "active"),
+    }));
   const incomes = state.incomes
     .filter((i) => i.invoiceId === summary.invoiceId)
     .sort((a, b) => a.expectedDate.localeCompare(b.expectedDate) || a.name.localeCompare(b.name));
