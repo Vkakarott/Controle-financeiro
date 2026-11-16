@@ -38,7 +38,17 @@ Branch local: `feat/redesign-phase-0` (nada foi enviado a remoto).
 - `getDashboard` lê tudo numa transação `REPEATABLE READ` (um único snapshot).
 - `runCommand(db, { key, command, params }, fn)`: o evento guarda o comando e o hash SHA-256 dos parâmetros (JSON canônico). Mesma chave com outro comando ou outros parâmetros responde `idempotency_key_reused` e não grava nada.
 - Nome de categoria único sem diferenciar maiúsculas também no banco: índice único em `lower(name)`, só no SQL da migração `category_name_ci` (o Prisma não expressa índice de expressão; o `@unique` saiu do schema).
-- 314 testes passando (unitários e de integração).
+
+**Painel (1.17 a 1.22), em `src/app/(app)`, `src/components` e `src/server/forms`**
+- **1.17** Layout autenticado com navegação e "Sair"; `loadPanel(db, today)` (`ensureInvoices` e depois `getDashboard`; se `ensureInvoices` falhar, mostra o que existe com um aviso); primeiro acesso pede o saldo inicial; cartões de saldo real, reservado e livre.
+- **1.18** "Em trânsito" (aberta + fechadas com pendências), seletor de fatura (`/?fatura=<id>`), detalhe com despesas e entradas, e `/faturas` com o histórico de todas as faturas.
+- **1.19** Despesas e entradas: criar, editar, excluir, pagar (com "pagar antes da liberação") e receber.
+- **1.20** Reservar e liberar por despesa, "Ajustar saldo real" e "Próximos vencimentos" (10 primeiros).
+- **1.21** `/categorias`, `/recorrentes` e `/parcelamentos` (criar, editar, excluir).
+- **1.22** Projeção do saldo (gráfico de barras e tabela) e `/configuracoes` (dia de início da fatura; saldo inicial só para leitura).
+- Cada formulário é uma Server Action: `act()` (sessão + `revalidatePath`) chama `perform()` (chave, parser, serviço, mensagem). Parsers puros e testados em `src/server/forms`.
+- Verificado no navegador contra o `finance_test` (dono de teste, `next start`): criar despesa, reserva recusada por saldo livre, reservar, pagar (reserva consumida), tema claro e escuro, gráfico com tooltip.
+- 351 testes passando.
 
 ## Decisões aprovadas
 
@@ -82,19 +92,31 @@ Branch local: `feat/redesign-phase-0` (nada foi enviado a remoto).
 | Total de parcelas pode diminuir, mas nunca abaixo da maior parcela já lançada; início do plano não muda (excluir e recriar) | Baixo |
 | Nome de categoria único sem diferenciar maiúsculas; excluída continua reservando o nome, e criar com o mesmo nome a restaura | Se preferir nova categoria, liberar o nome na exclusão |
 | Excluir categoria é lógico: lançamentos, modelos e planos mantêm o vínculo; ela só não pode ser escolhida de novo. Editar um lançamento sem mexer na categoria continua permitido | Nenhum |
+| Painel dividido em 1.17 (estrutura e saldo inicial), 1.18 (faturas), 1.19 (despesas e entradas), 1.20 (reservas, ajuste e vencimentos), 1.21 (cadastros) e 1.22 (projeção e configurações) | Só organização |
+| Chave de idempotência gerada no navegador por envio de formulário; reenvio do mesmo envio reaproveita a chave; após sucesso, chave nova | Nenhum |
+| Sem `confirm()` do navegador: excluir fica dentro do menu "Ações" (`<details>`), que serve de passo de confirmação | Se quiser diálogo de confirmação, trocar por componente cliente |
+| Nova despesa/entrada usa a fatura "Pela data" por padrão; escolher outra fatura é opcional | Nenhum |
+| Na edição, categoria e fatura só são enviadas se mudaram (campos `original*` ocultos) | Nenhum |
+| Toda página do painel roda `ensureInvoices(today())` ao carregar | Uma transação curta por página; mover para um cron se pesar |
+| Projeção: uma série (saldo ao fim da fatura) em azul; barra abaixo de zero em vermelho de status, sempre com texto; eixo sempre inclui o zero; tabela equivalente | Nenhum |
+| Mensagens do domínio mostram reais (`R$ 50,00`) e datas `dd/mm/aaaa` | Nenhum |
+| `globals.css`: removidos o `body` centralizado com `min-width: 1000px` e a regra global de `li` (legado do calendário antigo) | Nenhum; o legado não existe mais |
+| Tabelas da fatura sem contêiner de rolagem horizontal (ele cortava o menu "Ações") | Em tela de celular a tabela pode passar da largura; ver pendências |
 
 ## Pendências
 
 - **Reset do Neon:** aguarda a `DATABASE_URL` do dono e a confirmação explícita dele. O `prisma migrate reset` é bloqueado quando rodado por agente de IA sem consentimento do dono. Tudo foi validado só no Postgres local.
 - **Migração `category_name_ci` no banco de desenvolvimento local:** aplicada só no banco de teste (a suíte aplica sozinha). Aplicar no `finance` com `npx prisma migrate deploy` foi bloqueado para o agente; o dono roda quando quiser.
+- **Painel no celular:** as tabelas da fatura não têm rolagem horizontal; em telas estreitas podem passar da largura. Resolver com layout em cartões no celular.
+- **Sem testes de componentes React:** a lógica está em funções puras testadas; a interface foi conferida manualmente no navegador.
 - **Rate limit do login:** não implementado; deve entrar antes de expor o app.
 - **Resolução de nomes no MCP** ("Wi-Fi pago"): na camada de serviços, com busca normalizada; ambiguidade devolve candidatos e nunca escreve.
 - Confirmar a política de OAuth do conector do ChatGPT antes da fase de MCP remoto.
 
 ## Próxima etapa
 
-1. **1.17 a 1.22** Painel: chamar `ensureInvoices(today())` e `getDashboard(today())` no servidor; primeiro acesso pede o saldo inicial; telas de fatura, histórico, reservas, categorias, recorrentes e parcelas.
-2. Depois: MCP (token pessoal primeiro, OAuth depois) e chat integrado.
+1. MCP (token pessoal primeiro, OAuth depois), usando os mesmos serviços e `runCommand(db, { key, command, params }, fn)`.
+2. Chat integrado.
 3. 1.23 (opcional, por último): referência ao financeiro-app.
 
 ## Subir o ambiente local
