@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  checkAmountCoversReservations,
   checkReservation,
   computeBalances,
   deltaForTargetBalance,
@@ -116,6 +117,25 @@ describe("reservableCents and checkReservation", () => {
   it("rejects paid expenses and non-positive amounts", () => {
     expect(checkReservation(makePaidExpense(), [], 100, 99999)).toMatchObject({ ok: false, error: { code: "expense_paid" } });
     expect(checkReservation(expense, [], 0, 99999)).toMatchObject({ ok: false, error: { code: "invalid_amount" } });
+  });
+});
+
+describe("checkAmountCoversReservations", () => {
+  const expense = makeExpense({ amountCents: 20000 });
+  const reservations = [
+    makeReservation(expense.id, { amountCents: 8000 }),
+    makeReservation(expense.id, { amountCents: 4000, status: "released" }),
+    makeReservation("other", { amountCents: 50000 }),
+  ];
+
+  it("accepts an amount equal to or above the active reservations of the expense", () => {
+    expect(checkAmountCoversReservations(expense.id, 8000, reservations).ok).toBe(true);
+  });
+
+  it("rejects an amount below them, telling how much is reserved", () => {
+    const result = checkAmountCoversReservations(expense.id, 7999, reservations);
+    expect(result).toMatchObject({ ok: false, error: { code: "amount_below_reserved" } });
+    if (!result.ok) expect(result.error.message).toContain("R$ 80,00");
   });
 });
 

@@ -1,5 +1,5 @@
 import type { IsoDate } from "./date";
-import { sumCents, type Cents } from "./money";
+import { formatBRL, sumCents, type Cents } from "./money";
 import { fail, ok, type Result } from "./result";
 import type { BalanceAdjustment, Expense, Income, Reservation } from "./types";
 
@@ -53,6 +53,14 @@ export function reservedForExpense(expenseId: string, reservations: readonly Res
 export function reservableCents(expense: Expense, reservations: readonly Reservation[]): Cents {
   if (expense.status === "paid") return 0;
   return Math.max(0, expense.amountCents - reservedForExpense(expense.id, reservations));
+}
+
+// An expense cannot cost less than what is already set aside for it: release reservations first.
+export function checkAmountCoversReservations(expenseId: string, amountCents: Cents, reservations: readonly Reservation[]): Result<true> {
+  const reserved = reservedForExpense(expenseId, reservations);
+  return amountCents >= reserved
+    ? ok(true)
+    : fail("amount_below_reserved", `O valor não pode ficar abaixo do total reservado (${formatBRL(reserved)}). Libere reservas antes.`);
 }
 
 export function checkReservation(

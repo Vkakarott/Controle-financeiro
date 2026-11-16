@@ -1,10 +1,11 @@
+import { checkAmountCoversReservations } from "@/domain/balance";
 import type { IsoDate } from "@/domain/date";
 import type { Cents } from "@/domain/money";
 import { fail, ok, type Result } from "@/domain/result";
 import { checkPayableToday, validateExpenseInput, validatePayment, type ExpenseInput } from "@/domain/validation";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { runCommand, type CommandReceipt, type Tx } from "@/server/commands/run-command";
-import { fromIso, fromIsoOrNull, toDomainExpense } from "@/server/mappers";
+import { fromIso, fromIsoOrNull, toDomainExpense, toDomainReservation } from "@/server/mappers";
 import { definedOnly } from "./changes";
 import { checkCategory, checkCategoryChange } from "./categories";
 import { resolveInvoiceId } from "./invoices";
@@ -43,26 +44,38 @@ export function createExpense(db: PrismaClient, key: string, input: CreateExpens
   });
 }
 
+type ExpenseRow = NonNullable<Awaited<ReturnType<Tx["expense"]["findFirst"]>>>;
+
+async function checkReservationsCovered(tx: Tx, id: string, amountCents: Cents): Promise<Result<true>> {
+  const active = await tx.reservation.findMany({ where: { expenseId: id, status: "active" } });
+  return checkAmountCoversReservations(id, amountCents, active.map(toDomainReservation));
+}
+
+// Everything an update must satisfy, read in the same transaction (and under the command lock).
+async function revalidate(tx: Tx, row: ExpenseRow, changes: UpdateExpenseInput) {
+  const valid = validateExpenseInput({ ...toDomainExpense(row), ...definedOnly(changes) });
+  if (!valid.ok) return valid;
+  const category = await checkCategoryChange(tx, changes.categoryId);
+  if (!category.ok) return category;
+  const covered = await checkReservationsCovered(tx, row.id, valid.value.amountCents);
+  if (!covered.ok) return covered;
+  const invoice = await resolveInvoiceId(tx, changes.invoiceId ?? row.invoiceId, valid.value.dueDate);
+  return invoice.ok ? ok({ ...valid.value, invoiceId: invoice.value }) : invoice;
+}
+
 // Changing the due date does not move the expense to another invoice; pass `invoiceId` to do that.
 export function updateExpense(db: PrismaClient, key: string, id: string, changes: UpdateExpenseInput): Receipt<{ id: string }> {
   return runCommand(db, key, async (tx) => {
     const found = await loadExpense(tx, id);
     if (!found.ok) return found;
     if (found.value.status === "paid") return fail("expense_paid", "Despesa já paga não pode ser alterada.");
-
-    const current = toDomainExpense(found.value);
-    const merged = { ...current, ...definedOnly(changes) };
-    const valid = validateExpenseInput(merged);
+    const valid = await revalidate(tx, found.value, changes);
     if (!valid.ok) return valid;
-    const invoice = await resolveInvoiceId(tx, changes.invoiceId ?? found.value.invoiceId, valid.value.dueDate);
-    if (!invoice.ok) return invoice;
-    const category = await checkCategoryChange(tx, changes.categoryId);
-    if (!category.ok) return category;
 
-    const { name, amountCents, categoryId, availableFrom, dueDate, priority } = valid.value;
+    const { name, amountCents, categoryId, availableFrom, dueDate, priority, invoiceId } = valid.value;
     await tx.expense.update({
       where: { id },
-      data: { name, amountCents, categoryId, priority, invoiceId: invoice.value, dueDate: fromIso(dueDate), availableFrom: fromIsoOrNull(availableFrom) },
+      data: { name, amountCents, categoryId, priority, invoiceId, dueDate: fromIso(dueDate), availableFrom: fromIsoOrNull(availableFrom) },
     });
     return ok({ type: "expense.updated", payload: { id, changes: definedOnly(changes) as Record<string, string | number | null> }, result: { id } });
   });

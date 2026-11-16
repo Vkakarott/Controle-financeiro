@@ -100,6 +100,16 @@ describe("updateExpense", () => {
     expect(result).toMatchObject({ ok: false, error: { code: "available_after_due" } });
   });
 
+  it("refuses an amount below the active reservations and accepts one that still covers them", async () => {
+    const id = await create("c1");
+    await prisma.reservation.create({ data: { expenseId: id, amountCents: 50_000 } });
+    await prisma.reservation.create({ data: { expenseId: id, amountCents: 90_000, status: "released", releasedAt: new Date() } });
+
+    expect(await updateExpense(prisma, "u1", id, { amountCents: 49_999 })).toMatchObject({ ok: false, error: { code: "amount_below_reserved" } });
+    expect((await prisma.expense.findUniqueOrThrow({ where: { id } })).amountCents).toBe(150_000);
+    expect((await updateExpense(prisma, "u2", id, { amountCents: 50_000 })).ok).toBe(true);
+  });
+
   it("refuses to change a paid expense", async () => {
     const id = await create("c1");
     await payExpense(prisma, "p1", { expenseId: id, paidAt: "2026-11-10" });
