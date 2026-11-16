@@ -1,17 +1,14 @@
-import { randomUUID } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { formatBrDate } from "@/domain/date";
 import { formatBRL, type Cents } from "@/domain/money";
-import type { PrismaClient } from "@/generated/prisma/client";
-import type { Tx } from "@/server/commands/run-command";
-import { resolveExpense } from "@/server/services/lookup";
-import { releaseReservation, reserveForExpenseCommand } from "@/server/services/reservations";
+import { fail, ok } from "@/domain/result";
+import type { CommandBody, Tx } from "@/server/commands/run-command";
+import { resolveExpense, type Ref } from "@/server/services/lookup";
+import { releaseReservationCommand, reserveForExpenseCommand } from "@/server/services/reservations";
 import { adjustRealBalanceCommand, setInvoiceStartDayCommand, setOpeningBalanceCommand } from "@/server/services/settings";
 import type { McpDeps } from "./deps";
-import { failure, success } from "./results";
-import { amountArg, dateArg, operationIdArg, parseAmount, parseOptionalAmount, refArg, refusal, toolCommand, withResult } from "./write-support";
+import { amountArg, dateArg, operationIdArg, parseAmount, parseOptionalAmount, refArg, toolCommand, withResult } from "./write-support";
 
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false } as const;
 
@@ -47,27 +44,31 @@ function registerReserve(server: McpServer, { db }: McpDeps): void {
   );
 }
 
-// Each reservation is its own command with its own key, so a retry finishes what is left.
-async function releaseAll(db: PrismaClient, key: string, expenseId: string, name: string): Promise<CallToolResult> {
-  const active = await activeReservations(db, expenseId);
-  if (active.length === 0) return failure({ code: "no_active_reservation", message: `"${name}" não tem reservas ativas.` });
-  for (const reservation of active) {
-    const receipt = await releaseReservation(db, `${key}:${reservation.id}`, reservation.id);
-    if (!receipt.ok) return refusal(receipt.error);
-  }
-  const total = active.reduce((sum, r) => sum + r.amountCents, 0);
-  return success(`Liberado ${formatBRL(total)} reservado para "${name}".`, { released: active.map((r) => r.id) });
+type ReleaseOne = (reservationId: string) => CommandBody<{ id: string }>;
+
+// Releases every active reservation of the expense inside one transaction: all or nothing, one
+// ledger event, and a retry with the same operationId is a replay. `releaseOne` is injectable so a
+// test can make one release fail halfway.
+export function releaseAllCommand(ref: Ref, releaseOne: ReleaseOne = releaseReservationCommand): CommandBody<{ name: string; releasedCents: Cents; released: string[] }> {
+  return async (tx) => {
+    const expense = await resolveExpense(tx, ref, { pendingOnly: true });
+    if (!expense.ok) return expense;
+    const active = await activeReservations(tx, expense.value.id);
+    if (active.length === 0) return fail("no_active_reservation", `"${expense.value.name}" não tem reservas ativas.`);
+    for (const reservation of active) {
+      const released = await releaseOne(reservation.id)(tx);
+      if (!released.ok) return released;
+    }
+    const result = { name: expense.value.name, releasedCents: active.reduce((sum, r) => sum + r.amountCents, 0), released: active.map((r) => r.id) };
+    return ok({ type: "reservations.released", payload: { expenseId: expense.value.id, reservations: result.released }, result });
+  };
 }
 
 function registerRelease(server: McpServer, { db }: McpDeps): void {
   const inputSchema = { expense: refArg("despesa pendente"), operationId: operationIdArg };
-  const description = "Libera todas as reservas ativas de uma despesa; o dinheiro volta ao saldo livre.";
+  const description = "Libera todas as reservas ativas de uma despesa, de uma vez; o dinheiro volta ao saldo livre.";
   server.registerTool("release_reservations", { title: "Liberar reservas", description, inputSchema, annotations: WRITE }, (args) =>
-    (async () => {
-      const key = `mcp:release_reservations:${args.operationId ?? randomUUID()}`;
-      const expense = await resolveExpense(db, args.expense, { pendingOnly: true });
-      return expense.ok ? releaseAll(db, key, expense.value.id, expense.value.name) : refusal(expense.error);
-    })(),
+    toolCommand(db, "release_reservations", args, releaseAllCommand(args.expense), (r) => `Liberado ${formatBRL(r.releasedCents)} reservado para "${r.name}".`),
   );
 }
 
