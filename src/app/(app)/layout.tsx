@@ -7,6 +7,9 @@ import { ModeToggle } from "@/components/ToggleTheme";
 const NAV = [
   { href: "/", label: "Painel" },
   { href: "/faturas", label: "Faturas" },
+  { href: "/recorrentes", label: "Recorrentes" },
+  { href: "/parcelamentos", label: "Parcelamentos" },
+  { href: "/categorias", label: "Categorias" },
 ];
 
 async function signOutAction(): Promise<void> {

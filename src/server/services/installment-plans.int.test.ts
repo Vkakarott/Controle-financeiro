@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createTestPrisma, resetDatabase } from "@/server/testing/db";
 import { ensureInvoices } from "./ensure-invoices";
-import { createInstallmentPlan, deleteInstallmentPlan, updateInstallmentPlan, type CreatePlanInput } from "./installment-plans";
+import { createInstallmentPlan, deleteInstallmentPlan, listInstallmentPlans, updateInstallmentPlan, type CreatePlanInput } from "./installment-plans";
 import { setInvoiceStartDay } from "./settings";
 
 const prisma = createTestPrisma();
@@ -98,5 +98,16 @@ describe("deleteInstallmentPlan", () => {
 
     await ensure("2026-12-15");
     expect(await prisma.expense.count({ where: { installmentPlanId: id } })).toBe(1);
+  });
+});
+
+describe("listInstallmentPlans", () => {
+  it("lists active plans with how many installments were launched", async () => {
+    const fridgeId = await create("p1");
+    const gone = await create("p2", { ...fridge, description: "Cancelado" });
+    await deleteInstallmentPlan(prisma, "d1", gone);
+    await ensure("2026-11-15");
+
+    expect(await listInstallmentPlans(prisma)).toEqual([expect.objectContaining({ id: fridgeId, description: "Geladeira", createdInstallments: 1 })]);
   });
 });

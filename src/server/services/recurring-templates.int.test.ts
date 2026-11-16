@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import type { TemplateInput } from "@/domain/schedule-validation";
 import { createTestPrisma, resetDatabase } from "@/server/testing/db";
 import { ensureInvoices } from "./ensure-invoices";
-import { createRecurringTemplate, deleteRecurringTemplate, updateRecurringTemplate } from "./recurring-templates";
+import { createRecurringTemplate, deleteRecurringTemplate, listRecurringTemplates, updateRecurringTemplate } from "./recurring-templates";
 
 const prisma = createTestPrisma();
 
@@ -86,5 +86,17 @@ describe("deleteRecurringTemplate", () => {
 
     await ensure("2026-12-15");
     expect(await prisma.expense.count({ where: { templateId: id } })).toBe(1);
+  });
+});
+
+describe("listRecurringTemplates", () => {
+  it("lists active templates, expenses first and by day", async () => {
+    await create("t1", { ...internet, name: "Aluguel", dayOfMonth: 5 });
+    await create("t2", { kind: "income", name: "Salário", amountCents: 1_000, dayOfMonth: 1 });
+    const gone = await create("t3", { ...internet, name: "Antigo" });
+    await create("t4");
+    await deleteRecurringTemplate(prisma, "d1", gone);
+
+    expect((await listRecurringTemplates(prisma)).map((t) => t.name)).toEqual(["Aluguel", "Internet", "Salário"]);
   });
 });

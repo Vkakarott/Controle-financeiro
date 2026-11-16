@@ -14,7 +14,7 @@ const orUndefined = <T>(value: T | null): T | undefined => value ?? undefined;
 
 // The category is only sent when it changed, so an entry whose category was deleted later can
 // still be edited (the service only checks a category that is being set).
-function changedCategory(form: FormData): string | null | undefined {
+export function changedCategory(form: FormData): string | null | undefined {
   const chosen = optionalText(form, "categoryId");
   return chosen === optionalText(form, "originalCategoryId") ? undefined : chosen;
 }

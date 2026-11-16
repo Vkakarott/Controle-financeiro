@@ -1,6 +1,7 @@
 import { isIsoDate, parseIsoDate, type IsoDate } from "@/domain/date";
 import { invoiceKeyContaining, invoicePeriod } from "@/domain/invoice-period";
 import { fail, ok, type Result } from "@/domain/result";
+import type { InstallmentPlan } from "@/domain/types";
 import { validatePlanInput, type PlanInput } from "@/domain/schedule-validation";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { runCommand, type CommandReceipt, type Tx } from "@/server/commands/run-command";
@@ -97,4 +98,17 @@ export function deleteInstallmentPlan(db: PrismaClient, key: string, id: string)
     await tx.installmentPlan.update({ where: { id }, data: { deletedAt: new Date() } });
     return ok({ type: "plan.deleted", payload: { id }, result: { id } });
   });
+}
+
+export interface PlanItem extends InstallmentPlan {
+  createdInstallments: number; // installments already launched (deleted ones included)
+}
+
+export async function listInstallmentPlans(db: PrismaClient): Promise<PlanItem[]> {
+  const [rows, counts] = await Promise.all([
+    db.installmentPlan.findMany({ where: { deletedAt: null }, orderBy: [{ firstInvoiceStart: "desc" }, { description: "asc" }] }),
+    db.expense.groupBy({ by: ["installmentPlanId"], where: { installmentPlanId: { not: null } }, _count: { _all: true } }),
+  ]);
+  const created = new Map(counts.map((c) => [c.installmentPlanId, c._count._all]));
+  return rows.map((row) => ({ ...toDomainPlan(row), createdInstallments: created.get(row.id) ?? 0 }));
 }

@@ -1,4 +1,5 @@
 import { fail, ok, type Result } from "@/domain/result";
+import type { RecurringTemplate } from "@/domain/types";
 import { validateTemplateInput, type TemplateInput } from "@/domain/schedule-validation";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { runCommand, type CommandReceipt, type Tx } from "@/server/commands/run-command";
@@ -60,4 +61,10 @@ export function deleteRecurringTemplate(db: PrismaClient, key: string, id: strin
     await tx.recurringTemplate.update({ where: { id }, data: { deletedAt: new Date() } });
     return ok({ type: "template.deleted", payload: { id }, result: { id } });
   });
+}
+
+// Active templates, expenses first, then by day of the month.
+export async function listRecurringTemplates(db: PrismaClient): Promise<RecurringTemplate[]> {
+  const rows = await db.recurringTemplate.findMany({ where: { deletedAt: null }, orderBy: [{ kind: "desc" }, { dayOfMonth: "asc" }, { name: "asc" }] });
+  return rows.map(toDomainTemplate);
 }
