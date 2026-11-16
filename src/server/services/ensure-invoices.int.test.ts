@@ -25,6 +25,15 @@ async function ensure(today: string) {
 const internet = { kind: "expense" as const, name: "Internet", amountCents: 12_000, dayOfMonth: 5, availableDaysBeforeDue: 3 };
 
 describe("ensureInvoices", () => {
+  it("rolls back every invoice created on the way when today is too far ahead", async () => {
+    await ensure("2020-01-15");
+    const events = await prisma.ledgerEvent.count();
+
+    expect(await ensureInvoices(prisma, "2026-11-15")).toMatchObject({ ok: false, error: { code: "date_too_far" } });
+    expect(await prisma.invoice.count()).toBe(1);
+    expect(await prisma.ledgerEvent.count()).toBe(events);
+  });
+
   it("creates the invoice that contains today on the first access", async () => {
     const result = await ensure("2026-11-15");
 

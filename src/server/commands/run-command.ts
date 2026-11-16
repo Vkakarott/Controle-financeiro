@@ -80,15 +80,29 @@ export interface MaintenanceOutcome<T> {
 // For work the system triggers by itself (e.g. creating the invoices that are missing). It takes the
 // same lock as commands but has no idempotency key: it is safe to run any number of times because
 // the work itself is idempotent. A ledger event is written only when something actually changed.
-export async function runMaintenance<T>(db: PrismaClient, fn: (tx: Tx) => Promise<MaintenanceOutcome<T>>): Promise<T> {
-  return db.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${COMMAND_LOCK_ID})`;
-    const { type, payload, result, changed } = await fn(tx);
-    if (changed) {
-      await tx.ledgerEvent.create({
-        data: { idempotencyKey: `maintenance:${randomUUID()}`, type, payload: { data: payload, result: result as Prisma.InputJsonValue } },
-      });
-    }
-    return result;
-  });
+// A failure (Result with ok: false) rolls everything back, exactly like a command.
+export async function runMaintenance<T>(
+  db: PrismaClient,
+  fn: (tx: Tx) => Promise<Result<MaintenanceOutcome<T>>>,
+): Promise<Result<T>> {
+  try {
+    return ok(await db.$transaction((tx) => maintain(tx, fn)));
+  } catch (error) {
+    if (error instanceof Rejected) return fail(error.code, error.message);
+    throw error;
+  }
+}
+
+async function maintain<T>(tx: Tx, fn: (tx: Tx) => Promise<Result<MaintenanceOutcome<T>>>): Promise<T> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${COMMAND_LOCK_ID})`;
+  const outcome = await fn(tx);
+  if (!outcome.ok) throw new Rejected(outcome.error.code, outcome.error.message);
+
+  const { type, payload, result, changed } = outcome.value;
+  if (changed) {
+    await tx.ledgerEvent.create({
+      data: { idempotencyKey: `maintenance:${randomUUID()}`, type, payload: { data: payload, result: result as Prisma.InputJsonValue } },
+    });
+  }
+  return result;
 }
