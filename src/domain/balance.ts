@@ -33,6 +33,18 @@ export function realBalance(input: RealBalanceInput): Cents {
   );
 }
 
+// The real balance at the end of a given day: only movements dated up to that day count.
+// An adjustment dated in the past must be measured against this, not against today's balance,
+// or every movement after that day would be counted twice.
+export function realBalanceOn(input: RealBalanceInput, date: IsoDate): Cents {
+  return realBalance({
+    ...input,
+    incomes: input.incomes.filter((i) => i.receivedAt !== null && i.receivedAt <= date),
+    expenses: input.expenses.filter((e) => e.paidAt !== null && e.paidAt <= date),
+    adjustments: (input.adjustments ?? []).filter((a) => a.date <= date),
+  });
+}
+
 // Only active reservations of expenses that are still pending count: paying consumes the reservation.
 export function reservedBalance(expenses: readonly Expense[], reservations: readonly Reservation[]): Cents {
   const pendingIds = new Set(expenses.filter((e) => e.status === "pending").map((e) => e.id));

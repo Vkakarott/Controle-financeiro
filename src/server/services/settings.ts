@@ -1,4 +1,4 @@
-import { deltaForTargetBalance } from "@/domain/balance";
+import { deltaForTargetBalance, realBalanceOn } from "@/domain/balance";
 import { isIsoDate, type IsoDate } from "@/domain/date";
 import { isValidInvoiceStartDay, MIN_INVOICE_START_DAY } from "@/domain/invoice-period";
 import { isCents, type Cents } from "@/domain/money";
@@ -6,7 +6,7 @@ import { fail, ok, type Result } from "@/domain/result";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { runCommand, type CommandReceipt, type Tx } from "@/server/commands/run-command";
 import { fromIso, toIso } from "@/server/mappers";
-import { balancesOf, loadMoneyState } from "./ledger-state";
+import { loadMoneyState, openingRequired, type MoneyState, type Opening } from "./ledger-state";
 
 const SETTINGS_ID = "singleton";
 
@@ -46,21 +46,24 @@ export function setOpeningBalance(db: PrismaClient, key: string, input: { balanc
   });
 }
 
-// "My real balance is R$ X": records the difference as a dated adjustment instead of rewriting history.
+function balanceOn(opening: Opening, state: MoneyState, date: IsoDate): Cents {
+  return realBalanceOn({ openingBalanceCents: opening.balanceCents, openingDate: opening.date, ...state }, date);
+}
+
+// "On that day my bank showed R$ X": records the difference against the balance on that same day,
+// as a dated adjustment instead of rewriting history.
 // A date before the opening balance would be silently ignored by the balance, so it is refused.
 export function adjustRealBalance(db: PrismaClient, key: string, input: { targetCents: Cents; date: IsoDate; reason?: string }): Receipt<{ deltaCents: Cents }> {
   return runCommand(db, { key, command: "adjustRealBalance", params: input }, async (tx) => {
     if (!isCents(input.targetCents)) return fail("invalid_amount", "Saldo inválido.");
     if (!isIsoDate(input.date)) return fail("invalid_date", "Data inválida.");
     const state = await loadMoneyState(tx);
-    const balances = balancesOf(state);
-    if (!balances.ok) return balances;
-    if (state.opening && input.date < state.opening.date) {
-      return fail("adjustment_before_opening", "O ajuste não pode ser anterior à data do saldo inicial.");
-    }
+    const { opening } = state;
+    if (!opening) return openingRequired();
+    if (input.date < opening.date) return fail("adjustment_before_opening", "O ajuste não pode ser anterior à data do saldo inicial.");
 
-    const deltaCents = deltaForTargetBalance(balances.value.realCents, input.targetCents);
-    if (deltaCents === 0) return fail("no_adjustment_needed", "O saldo informado já é o saldo atual.");
+    const deltaCents = deltaForTargetBalance(balanceOn(opening, state, input.date), input.targetCents);
+    if (deltaCents === 0) return fail("no_adjustment_needed", "O saldo informado já é o saldo nessa data.");
     await tx.balanceAdjustment.create({ data: { date: fromIso(input.date), deltaCents, reason: input.reason ?? null } });
     return ok({ type: "balance.adjusted", payload: { ...input, deltaCents }, result: { deltaCents } });
   });

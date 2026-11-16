@@ -43,8 +43,10 @@ export async function loadMoneyState(tx: Tx): Promise<MoneyState> {
   };
 }
 
+export const openingRequired = <T>(): Result<T> => fail("opening_balance_required", "Informe o saldo real da conta antes de continuar.");
+
 export function balancesOf(state: MoneyState): Result<Balances> {
-  if (!state.opening) return fail("opening_balance_required", "Informe o saldo real da conta antes de continuar.");
+  if (!state.opening) return openingRequired();
   return ok(
     computeBalances({
       openingBalanceCents: state.opening.balanceCents,

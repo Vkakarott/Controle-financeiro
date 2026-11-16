@@ -5,6 +5,7 @@ import {
   computeBalances,
   deltaForTargetBalance,
   realBalance,
+  realBalanceOn,
   reservableCents,
   reservedBalance,
 } from "./balance";
@@ -136,6 +137,21 @@ describe("checkAmountCoversReservations", () => {
     const result = checkAmountCoversReservations(expense.id, 7999, reservations);
     expect(result).toMatchObject({ ok: false, error: { code: "amount_below_reserved" } });
     if (!result.ok) expect(result.error.message).toContain("R$ 80,00");
+  });
+});
+
+describe("realBalanceOn", () => {
+  it("counts only what moved up to the end of that day", () => {
+    const input = {
+      ...base,
+      incomes: [makeReceivedIncome({ receivedAt: "2026-11-05", receivedCents: 10000 })],
+      expenses: [makePaidExpense({ paidAt: "2026-11-10", paidCents: 3000 }), makeExpense({ amountCents: 999 })],
+      adjustments: [{ date: "2026-11-12", deltaCents: -500 }],
+    };
+    expect(realBalanceOn(input, "2026-11-04")).toBe(50000);
+    expect(realBalanceOn(input, "2026-11-05")).toBe(60000);
+    expect(realBalanceOn(input, "2026-11-10")).toBe(57000);
+    expect(realBalanceOn(input, "2026-11-30")).toBe(realBalance(input));
   });
 });
 
