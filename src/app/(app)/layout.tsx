@@ -3,6 +3,8 @@ import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { auth, signOut } from "@/auth";
 import { ModeToggle } from "@/components/ToggleTheme";
+import { prisma } from "@/lib/prisma";
+import { isOwnerSession } from "@/server/auth/owner-session";
 
 const NAV = [
   { href: "/", label: "Painel" },
@@ -19,8 +21,7 @@ async function signOutAction(): Promise<void> {
 }
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
-  const session = await auth();
-  if (!session) redirect("/signin");
+  if (!(await isOwnerSession(prisma, await auth()))) redirect("/signin");
 
   return (
     <div className="mx-auto flex min-h-screen max-w-6xl flex-col gap-4 px-4 py-4 text-zinc-900 dark:text-zinc-100">
