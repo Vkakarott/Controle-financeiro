@@ -4,7 +4,7 @@ import { z } from "zod";
 import { parseBRL, type Cents } from "@/domain/money";
 import { fail, ok, type DomainError, type Result } from "@/domain/result";
 import type { PrismaClient } from "@/generated/prisma/client";
-import { describeRequest, runCommand, type CommandBody, type CommandOutcome, type Tx } from "@/server/commands/run-command";
+import { runCommand, type CommandBody, type CommandOutcome, type Tx } from "@/server/commands/run-command";
 import { candidatesOf, resolveCategory } from "@/server/services/lookup";
 import { failure, success } from "./results";
 
@@ -55,9 +55,11 @@ export function withResult<T, X extends object>(outcome: Result<CommandOutcome<T
   return outcome.ok ? ok({ ...outcome.value, result: { ...outcome.value.result, ...extra } }) : outcome;
 }
 
-function keyFor(tool: string, args: McpOperation & Record<string, unknown>): string {
-  if (!args.operationId) return `mcp:${tool}:${randomUUID()}`;
-  return `mcp:${tool}:${args.operationId}:${describeRequest(tool, args).paramsHash.slice(0, 32)}`;
+// The operationId alone is the key. runCommand stores the tool and the hash of its arguments with
+// the event, so the same operationId with other arguments (or for another tool) is refused as
+// "idempotency_key_reused" and writes nothing; only an identical retry is a replay.
+function keyFor(tool: string, args: McpOperation): string {
+  return args.operationId ? `mcp:${args.operationId}` : `mcp:${tool}:${randomUUID()}`;
 }
 
 // One transaction under the command lock: replay check, name resolution, the work and the ledger

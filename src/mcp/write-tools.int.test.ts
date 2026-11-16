@@ -66,10 +66,14 @@ describe("entry tools", () => {
     expect(await call("pay_expense", { expense: { id: december } })).toMatchObject({ isError: false });
   });
 
-  it("treats a reused operationId with other arguments as a new operation", async () => {
+  it("refuses a reused operationId with other arguments or another tool, and writes nothing", async () => {
     await call("create_expense", { name: "Luz", amount: "50", dueDate: "2026-11-20", operationId: "op-same-0001" });
-    await call("create_expense", { name: "Água", amount: "30", dueDate: "2026-11-20", operationId: "op-same-0001" });
-    expect(await prisma.expense.count()).toBe(2);
+    const reused = { isError: true, data: { code: "idempotency_key_reused" } };
+
+    expect(await call("create_expense", { name: "Água", amount: "30", dueDate: "2026-11-20", operationId: "op-same-0001" })).toMatchObject(reused);
+    expect(await call("create_income", { name: "Luz", amount: "50", expectedDate: "2026-11-20", operationId: "op-same-0001" })).toMatchObject(reused);
+    expect(await prisma.expense.count()).toBe(1);
+    expect(await prisma.income.count()).toBe(0);
   });
 
   it("updates, receives and deletes", async () => {
