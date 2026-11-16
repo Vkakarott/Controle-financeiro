@@ -8,3 +8,15 @@ export interface ActionState {
 }
 
 export const IDLE: ActionState = { status: "idle", message: null, nonce: 0 };
+
+// The operation a form is on: the idempotency key it sends and the success it was created after.
+export interface FormOperation {
+  nonce: number;
+  key: string;
+}
+
+// Same nonce (no new success: first render, an error, or a resubmission still in flight) keeps the
+// key, so a double submission is one command. A new success starts a new operation with a new key.
+export function nextOperation(current: FormOperation, state: ActionState, newKey: () => string): FormOperation {
+  return current.nonce === state.nonce ? current : { nonce: state.nonce, key: newKey() };
+}

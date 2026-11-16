@@ -2,7 +2,7 @@
 
 import { useActionState, useEffect, useRef, useState, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
-import { IDLE, type ActionState } from "@/lib/action-state";
+import { IDLE, nextOperation, type ActionState } from "@/lib/action-state";
 import { cn } from "@/lib/utils";
 
 type FormAction = (state: ActionState, form: FormData) => Promise<ActionState>;
@@ -27,7 +27,8 @@ export function ActionForm({ action, submitLabel, children, className, resetOnSu
   const formRef = useRef<HTMLFormElement>(null);
 
   // A new success (new nonce) starts a new operation; computed during render, not in an effect.
-  if (operation.nonce !== state.nonce) setOperation({ nonce: state.nonce, key: newKey() });
+  const next = nextOperation(operation, state, newKey);
+  if (next !== operation) setOperation(next);
 
   useEffect(() => {
     if (state.status !== "ok") return;
