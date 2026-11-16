@@ -75,6 +75,17 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 - O Vitest passou a aceitar `*.test.tsx`.
 - 402 testes passando.
 
+**Correções da revisão do Codex do MCP (até `e786eeb`)**
+- Erro inesperado numa ferramenta MCP vai completo para o log e chega ao cliente como mensagem genérica (`internal_error`); antes o SDK repassava a mensagem do Prisma, com caminho de arquivo e trecho de código. O guarda vale para toda ferramenta registrada (`src/mcp/guard.ts`).
+- Valores limitados ao `Int` do banco (até R$ 21.474.836,47, `amount_too_large`), na leitura do texto e no domínio; parcelas e meses até 999, dias de liberação até 365.
+- Um único dono garantido pelo banco (migração `single_owner`): não existe um segundo usuário que possa passar por dono.
+- Serviços separados em corpo de comando (`xxxCommand`) e envoltório (`xxx`). As ferramentas MCP abrem uma só transação que pega o lock, confere replay, resolve nomes e executa o corpo. Nada muda entre achar "Wi-Fi" e pagá-lo (teste de corrida em `serialized-resolution.int.test.ts`).
+- `release_reservations` numa transação só (tudo ou nada), com replay.
+- Mesmo `operationId` com outros argumentos é recusado.
+- Referência com id e nome que não batem é recusada (`reference_conflict`); filtros de fatura e de pendência valem também para busca por id.
+- Saldo inicial com data futura é recusado (`future_opening_date`).
+- 416 testes passando.
+
 ## Decisões aprovadas
 
 - **Faturas sobrepostas:** toda entrada, despesa e reserva tem `invoiceId` explícito; a atribuição não depende só da data. Saldo por fatura usa esse campo.
@@ -133,22 +144,22 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 | Sem limite de tentativas no endpoint: adivinhar 256 bits é inviável | Acrescentar se aparecer abuso nos logs |
 | Nomes das ferramentas em inglês (são identificadores); títulos, descrições e mensagens em português | Renomear muda só o registro |
 | Valores sempre como texto em reais, na entrada e na saída ("R$ 1.234,56"), nunca centavos crus, para o assistente não errar por 100 | Nenhum |
-| `operationId` opcional. A chave do comando é ferramenta + `operationId` + hash dos argumentos; repetição idêntica é respondida pelo ledger antes de resolver nomes de novo (um "pagar Wi-Fi" repetido não acharia mais a despesa pendente). Mesmo `operationId` com outros argumentos é operação nova. Sem `operationId` não há deduplicação | Se preferir recusar a reutilização, comparar o hash na pré-checagem |
-| Ferramentas de leitura marcadas como só leitura, embora criem faturas que faltam (a mesma rotina do painel) | Nenhum para o dono; é escrituração |
+| `operationId` opcional. A chave é só `mcp:<operationId>`; o ledger guarda a ferramenta e o hash dos argumentos. Repetição idêntica é replay (respondida antes de resolver nomes de novo); o mesmo `operationId` com outros argumentos ou em outra ferramenta é recusado (`idempotency_key_reused`). Sem `operationId` não há deduplicação | Nenhum |
+| Ferramentas de leitura que rodam a manutenção das faturas (`get_summary`, `list_invoices`, `get_invoice`, `get_upcoming`, `get_projection`) não são marcadas como só leitura: `readOnlyHint: false`, `idempotentHint: true`, `destructiveHint: false`. Só `search_entries` e `list_registry` são só leitura. Separar a manutenção deixaria as leituras desatualizadas na virada do mês | Um cliente MCP pode pedir confirmação nessas leituras; liberar por ferramenta no cliente |
 | Pagar, receber e excluir marcados como destrutivos (sem estorno), para o cliente pedir confirmação | Nenhum |
-| `release_reservations` libera todas as reservas ativas da despesa, uma por comando; repetir termina as que faltaram | Se quiser liberar uma só, aceitar o id da reserva |
+| `release_reservations` libera todas as reservas ativas da despesa numa única transação, com um evento `reservations.released`; falha no meio não libera nenhuma | Se quiser liberar uma só, aceitar o id da reserva |
 | `get_summary` sem saldo inicial pede o saldo ao dono (via `set_opening_balance`) em vez de falhar | Nenhum |
 | Correção de histórico: o commit `a88ebee` levou o `package.json` com o SDK, mas o lockfile foi para o commit seguinte (`55afb7b`); não reescrevi o histórico | Nenhum depois de `55afb7b` |
 | `payExpense`, `receiveIncome` e `adjustRealBalance` recebem `today` como parâmetro separado, fora do `input`: assim "hoje" não entra no hash de idempotência, e repetir no dia seguinte continua sendo a mesma operação | Nenhum |
 | Ajuste datado no passado: diferença calculada contra o saldo ao fim daquele dia; o ajuste desloca todos os saldos posteriores pela mesma diferença | Se preferir "só ajuste com o saldo de hoje", restringir a data a hoje |
-| Sessão do dono: o id da sessão precisa existir na tabela `User` (o app tem um único usuário). Uma consulta a mais por ação e por página | Nenhum |
+| Sessão do dono: o banco aceita no máximo um usuário (índice único em constante, migração `single_owner`), e a sessão precisa apontar para ele. Uma consulta a mais por ação e por página | Para ter mais de um usuário um dia, trocar o índice por um marcador de dono |
 | Sem testes de componente renderizado no navegador (exigiria jsdom e Testing Library); a lógica do formulário e o envio duplo são testados sem DOM | Adicionar as dependências se a interface crescer |
 | Deslize de processo: o commit `05dd96b` entrou com 2 erros de lint (só no teste novo); corrigido em `24cf9b9`, sem reescrever o histórico | Nenhum depois de `24cf9b9` |
 
 ## Pendências
 
 - **Reset do Neon:** aguarda a `DATABASE_URL` do dono e a confirmação explícita dele. O `prisma migrate reset` é bloqueado quando rodado por agente de IA sem consentimento do dono. Tudo foi validado só no Postgres local.
-- **Migração `category_name_ci` no banco de desenvolvimento local:** aplicada só no banco de teste (a suíte aplica sozinha). Aplicar no `finance` com `npx prisma migrate deploy` foi bloqueado para o agente; o dono roda quando quiser.
+- **Migrações no banco de desenvolvimento local:** `category_name_ci`, `access_tokens` e `single_owner` foram aplicadas só no banco de teste (a suíte aplica sozinha). Aplicar no `finance` com `npx prisma migrate deploy` foi bloqueado para o agente; o dono roda quando quiser. Se o `finance` tiver mais de um usuário, `single_owner` falha e é preciso remover os excedentes antes.
 - **Painel no celular:** as tabelas da fatura não têm rolagem horizontal; em telas estreitas podem passar da largura. Resolver com layout em cartões no celular.
 - **Sem testes de componentes React:** a lógica está em funções puras testadas; a interface foi conferida manualmente no navegador.
 - **Rate limit do login:** não implementado; deve entrar antes de expor o app.
