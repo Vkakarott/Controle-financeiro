@@ -4,7 +4,7 @@ import { fail, ok, type Result } from "@/domain/result";
 import type { InstallmentPlan } from "@/domain/types";
 import { validatePlanInput, type PlanInput } from "@/domain/schedule-validation";
 import type { PrismaClient } from "@/generated/prisma/client";
-import { runCommand, type CommandReceipt, type Tx } from "@/server/commands/run-command";
+import { runCommand, type CommandBody, type CommandReceipt, type Tx } from "@/server/commands/run-command";
 import { fromIso, toDomainPlan, toIso } from "@/server/mappers";
 import { definedOnly } from "./changes";
 import { checkCategory, checkCategoryChange } from "./categories";
@@ -47,8 +47,8 @@ function columns(valid: Required<PlanInput>) {
 
 // Installments are materialized by ensureInvoices: from the current invoice on, never into past
 // ones. Installments that fall in invoices already past are taken as settled outside the app.
-export function createInstallmentPlan(db: PrismaClient, key: string, input: CreatePlanInput): Receipt<{ id: string }> {
-  return runCommand(db, { key, command: "createInstallmentPlan", params: input }, async (tx) => {
+export function createInstallmentPlanCommand(input: CreatePlanInput): CommandBody<{ id: string }> {
+  return async (tx) => {
     if (!isIsoDate(input.firstDueDate)) return fail("invalid_first_due_date", "Data da primeira parcela inválida.");
     const valid = validatePlanInput({ ...input, dayOfMonth: input.dayOfMonth ?? parseIsoDate(input.firstDueDate).day });
     if (!valid.ok) return valid;
@@ -60,7 +60,11 @@ export function createInstallmentPlan(db: PrismaClient, key: string, input: Crea
     const row = await tx.installmentPlan.create({ data: { ...columns(valid.value), firstInvoiceStart: fromIso(start.value) } });
     const payload = { id: row.id, ...columns(valid.value), firstInvoiceStart: start.value };
     return ok({ type: "plan.created", payload, result: { id: row.id } });
-  });
+  };
+}
+
+export function createInstallmentPlan(db: PrismaClient, key: string, input: CreatePlanInput): Receipt<{ id: string }> {
+  return runCommand(db, { key, command: "createInstallmentPlan", params: input }, createInstallmentPlanCommand(input));
 }
 
 // Highest installment already created, deleted ones included (they still happened).
@@ -71,8 +75,8 @@ async function lastCreatedInstallment(tx: Tx, planId: string): Promise<number> {
 
 // Changes apply to installments created from now on; existing ones keep their values.
 // The total can shrink, but never below an installment that already exists.
-export function updateInstallmentPlan(db: PrismaClient, key: string, id: string, changes: UpdatePlanInput): Receipt<{ id: string }> {
-  return runCommand(db, { key, command: "updateInstallmentPlan", params: { id, changes } }, async (tx) => {
+export function updateInstallmentPlanCommand(id: string, changes: UpdatePlanInput): CommandBody<{ id: string }> {
+  return async (tx) => {
     const found = await loadPlan(tx, id);
     if (!found.ok) return found;
 
@@ -87,17 +91,25 @@ export function updateInstallmentPlan(db: PrismaClient, key: string, id: string,
 
     await tx.installmentPlan.update({ where: { id }, data: columns(valid.value) });
     return ok({ type: "plan.updated", payload: { id, changes: defined as Record<string, string | number | null> }, result: { id } });
-  });
+  };
+}
+
+export function updateInstallmentPlan(db: PrismaClient, key: string, id: string, changes: UpdatePlanInput): Receipt<{ id: string }> {
+  return runCommand(db, { key, command: "updateInstallmentPlan", params: { id, changes } }, updateInstallmentPlanCommand(id, changes));
 }
 
 // Stops future installments. Installments already created stay, like any other entry.
-export function deleteInstallmentPlan(db: PrismaClient, key: string, id: string): Receipt<{ id: string }> {
-  return runCommand(db, { key, command: "deleteInstallmentPlan", params: { id } }, async (tx) => {
+export function deleteInstallmentPlanCommand(id: string): CommandBody<{ id: string }> {
+  return async (tx) => {
     const found = await loadPlan(tx, id);
     if (!found.ok) return found;
     await tx.installmentPlan.update({ where: { id }, data: { deletedAt: new Date() } });
     return ok({ type: "plan.deleted", payload: { id }, result: { id } });
-  });
+  };
+}
+
+export function deleteInstallmentPlan(db: PrismaClient, key: string, id: string): Receipt<{ id: string }> {
+  return runCommand(db, { key, command: "deleteInstallmentPlan", params: { id } }, deleteInstallmentPlanCommand(id));
 }
 
 export interface PlanItem extends InstallmentPlan {

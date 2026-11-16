@@ -1,7 +1,7 @@
 import { fail, ok, type Result } from "@/domain/result";
 import { validateCategoryName } from "@/domain/schedule-validation";
 import type { PrismaClient } from "@/generated/prisma/client";
-import { runCommand, type CommandReceipt, type Tx } from "@/server/commands/run-command";
+import { runCommand, type CommandBody, type CommandReceipt, type Tx } from "@/server/commands/run-command";
 
 type Receipt<T> = Promise<Result<CommandReceipt<T>>>;
 
@@ -26,8 +26,8 @@ function findByName(tx: Tx, name: string) {
 
 // Creating a name that belongs to a deleted category brings that category back, so old entries
 // that still point to it are reunited with the new ones.
-export function createCategory(db: PrismaClient, key: string, input: { name: string }): Receipt<{ id: string; restored: boolean }> {
-  return runCommand(db, { key, command: "createCategory", params: input }, async (tx) => {
+export function createCategoryCommand(input: { name: string }): CommandBody<{ id: string; restored: boolean }> {
+  return async (tx) => {
     const name = validateCategoryName(input.name);
     if (!name.ok) return name;
     const existing = await findByName(tx, name.value);
@@ -38,7 +38,11 @@ export function createCategory(db: PrismaClient, key: string, input: { name: str
       ? await tx.category.update({ where: { id: existing.id }, data: { name: name.value, deletedAt: null } })
       : await tx.category.create({ data: { name: name.value } });
     return ok({ type: "category.created", payload: { id: row.id, name: name.value, restored }, result: { id: row.id, restored } });
-  });
+  };
+}
+
+export function createCategory(db: PrismaClient, key: string, input: { name: string }): Receipt<{ id: string; restored: boolean }> {
+  return runCommand(db, { key, command: "createCategory", params: input }, createCategoryCommand(input));
 }
 
 async function loadCategory(tx: Tx, id: string) {
@@ -46,8 +50,8 @@ async function loadCategory(tx: Tx, id: string) {
   return row ? ok(row) : fail("category_not_found", "Categoria não encontrada.");
 }
 
-export function renameCategory(db: PrismaClient, key: string, id: string, input: { name: string }): Receipt<{ id: string }> {
-  return runCommand(db, { key, command: "renameCategory", params: { id, input } }, async (tx) => {
+export function renameCategoryCommand(id: string, input: { name: string }): CommandBody<{ id: string }> {
+  return async (tx) => {
     const found = await loadCategory(tx, id);
     if (!found.ok) return found;
     const name = validateCategoryName(input.name);
@@ -57,18 +61,26 @@ export function renameCategory(db: PrismaClient, key: string, id: string, input:
 
     await tx.category.update({ where: { id }, data: { name: name.value } });
     return ok({ type: "category.renamed", payload: { id, from: found.value.name, to: name.value }, result: { id } });
-  });
+  };
+}
+
+export function renameCategory(db: PrismaClient, key: string, id: string, input: { name: string }): Receipt<{ id: string }> {
+  return runCommand(db, { key, command: "renameCategory", params: { id, input } }, renameCategoryCommand(id, input));
 }
 
 // Soft delete: entries, templates and plans keep pointing to it, so history keeps its label.
 // It can no longer be chosen for new entries.
-export function deleteCategory(db: PrismaClient, key: string, id: string): Receipt<{ id: string }> {
-  return runCommand(db, { key, command: "deleteCategory", params: { id } }, async (tx) => {
+export function deleteCategoryCommand(id: string): CommandBody<{ id: string }> {
+  return async (tx) => {
     const found = await loadCategory(tx, id);
     if (!found.ok) return found;
     await tx.category.update({ where: { id }, data: { deletedAt: new Date() } });
     return ok({ type: "category.deleted", payload: { id, name: found.value.name }, result: { id } });
-  });
+  };
+}
+
+export function deleteCategory(db: PrismaClient, key: string, id: string): Receipt<{ id: string }> {
+  return runCommand(db, { key, command: "deleteCategory", params: { id } }, deleteCategoryCommand(id));
 }
 
 export interface CategoryItem {

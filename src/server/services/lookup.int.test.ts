@@ -4,7 +4,7 @@ import { createCategory } from "./categories";
 import { createExpense, deleteExpense, payExpense } from "./expenses";
 import { createIncome } from "./incomes";
 import { createInstallmentPlan } from "./installment-plans";
-import { resolveCategory, resolveExpense, resolveIncome, resolvePlan, resolveTemplate } from "./lookup";
+import { candidatesOf, resolveCategory, resolveExpense, resolveIncome, resolvePlan, resolveTemplate } from "./lookup";
 import { createRecurringTemplate } from "./recurring-templates";
 
 const prisma = createTestPrisma();
@@ -40,7 +40,7 @@ describe("resolveExpense", () => {
 
     const ambiguous = await resolveExpense(prisma, { name: "internet" });
     expect(ambiguous).toMatchObject({ ok: false, error: { code: "ambiguous" } });
-    expect(!ambiguous.ok && ambiguous.candidates).toEqual([
+    expect(!ambiguous.ok && candidatesOf(ambiguous.error)).toEqual([
       { id: november, label: "Internet — R$ 100,00 — vence 10/11/2026" },
       { id: december, label: "Internet — R$ 100,00 — vence 10/12/2026" },
     ]);

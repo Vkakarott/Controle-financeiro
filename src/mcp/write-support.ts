@@ -1,12 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { isIsoDate, type IsoDate } from "@/domain/date";
 import { parseBRL, type Cents } from "@/domain/money";
-import { fail, ok, type Result } from "@/domain/result";
+import { fail, ok, type DomainError, type Result } from "@/domain/result";
 import type { PrismaClient } from "@/generated/prisma/client";
-import { completedResult, describeRequest, type CommandReceipt } from "@/server/commands/run-command";
-import { resolveCategory, type Resolution } from "@/server/services/lookup";
+import { describeRequest, runCommand, type CommandBody, type CommandOutcome, type Tx } from "@/server/commands/run-command";
+import { candidatesOf, resolveCategory } from "@/server/services/lookup";
 import { failure, success } from "./results";
 
 export const operationIdArg = z
@@ -27,22 +26,6 @@ export interface McpOperation {
   operationId?: string;
 }
 
-// The key covers the tool and its exact arguments: retrying the same call (same operationId and
-// arguments) is answered from the ledger before anything is resolved again, since a retried
-// "pay Wi-Fi" would no longer find Wi-Fi among the pending bills. Reusing an operationId with
-// other arguments is a new operation. Without operationId nothing is deduplicated.
-export async function runOperation(
-  db: PrismaClient,
-  tool: string,
-  args: McpOperation & Record<string, unknown>,
-  run: (key: string) => Promise<CallToolResult>,
-): Promise<CallToolResult> {
-  if (!args.operationId) return run(`mcp:${tool}:${randomUUID()}`);
-  const key = `mcp:${tool}:${args.operationId}:${describeRequest(tool, args).paramsHash.slice(0, 32)}`;
-  const done = await completedResult(db, key);
-  return done ? success("Operação repetida: já tinha sido feita; nada mudou agora.", done.result) : run(key);
-}
-
 export function parseAmount(text: string, what: string): Result<Cents> {
   const cents = parseBRL(text);
   if (cents.ok || cents.error.code === "amount_too_large") return cents;
@@ -53,26 +36,42 @@ export function parseOptionalAmount(text: string | undefined, what: string): Res
   return text === undefined ? ok(undefined) : parseAmount(text, what);
 }
 
-export function checkDate(date: string, what: string): Result<IsoDate> {
-  return isIsoDate(date) ? ok(date) : fail("invalid_date", `Data inválida em ${what}: "${date}". Use YYYY-MM-DD.`);
-}
-
 // "Mercado" or a category id -> its id. undefined stays undefined (not given), null clears.
-export async function categoryIdOf(db: PrismaClient, value: string | null | undefined): Promise<Resolution<string | null | undefined>> {
-  if (value === undefined || value === null) return { ok: true, value };
-  const byId = await resolveCategory(db, { id: value });
-  if (byId.ok) return { ok: true, value: byId.value.id };
-  const byName = await resolveCategory(db, { name: value });
-  return byName.ok ? { ok: true, value: byName.value.id } : byName;
+export async function categoryIdOf(tx: Tx, value: string | null | undefined): Promise<Result<string | null | undefined>> {
+  if (value === undefined || value === null) return ok(value);
+  const byId = await resolveCategory(tx, { id: value });
+  if (byId.ok) return ok(byId.value.id);
+  const byName = await resolveCategory(tx, { name: value });
+  return byName.ok ? ok(byName.value.id) : byName;
 }
 
-export function refusal(result: { ok: false; error: { code: string; message: string }; candidates?: { id: string; label: string }[] }): CallToolResult {
-  return failure(result.error, result.candidates ?? []);
+export function refusal(error: DomainError): CallToolResult {
+  return failure(error, candidatesOf(error));
 }
 
-// Turns a command receipt into the answer: a repeated operationId says nothing changed.
-export function answer<T>(receipt: Result<CommandReceipt<T>>, summary: (value: T) => string): CallToolResult {
-  if (!receipt.ok) return refusal(receipt);
+// Adds what the answer needs (e.g. the resolved name) to a command's stored result, so a replay
+// can answer with the same sentence as the first run.
+export function withResult<T, X extends object>(outcome: Result<CommandOutcome<T>>, extra: X): Result<CommandOutcome<T & X>> {
+  return outcome.ok ? ok({ ...outcome.value, result: { ...outcome.value.result, ...extra } }) : outcome;
+}
+
+function keyFor(tool: string, args: McpOperation & Record<string, unknown>): string {
+  if (!args.operationId) return `mcp:${tool}:${randomUUID()}`;
+  return `mcp:${tool}:${args.operationId}:${describeRequest(tool, args).paramsHash.slice(0, 32)}`;
+}
+
+// One transaction under the command lock: replay check, name resolution, the work and the ledger
+// event all happen together, so nothing can change between finding "Wi-Fi" and paying it. A retry
+// of the same call is answered from the ledger before any name is resolved again.
+export async function toolCommand<T>(
+  db: PrismaClient,
+  tool: string,
+  args: McpOperation & Record<string, unknown>,
+  body: CommandBody<T>,
+  summary: (result: T) => string,
+): Promise<CallToolResult> {
+  const receipt = await runCommand(db, { key: keyFor(tool, args), command: tool, params: args }, body);
+  if (!receipt.ok) return refusal(receipt.error);
   const { value, replayed } = receipt.value;
   const text = replayed ? `${summary(value)} (Operação repetida: já tinha sido feita; nada mudou agora.)` : summary(value);
   return success(text, value);

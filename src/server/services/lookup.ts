@@ -1,9 +1,10 @@
 import { formatBrDate } from "@/domain/date";
 import { formatBRL } from "@/domain/money";
 import { matchByName, type NameMatch } from "@/domain/name-match";
-import type { DomainError } from "@/domain/result";
+import { fail, type DomainError, type Result } from "@/domain/result";
 import type { Expense, Income, InstallmentPlan, RecurringTemplate } from "@/domain/types";
 import type { PrismaClient } from "@/generated/prisma/client";
+import type { Tx } from "@/server/commands/run-command";
 import { toDomainExpense, toDomainIncome, toDomainPlan, toDomainTemplate } from "@/server/mappers";
 
 // How the assistant points at something: by id, or by the name the owner used.
@@ -17,8 +18,8 @@ export interface Candidate {
   label: string;
 }
 
-// Like Result, but a failure may carry the candidates the owner has to choose from.
-export type Resolution<T> = { ok: true; value: T } | { ok: false; error: DomainError; candidates: Candidate[] };
+// A failure may carry, in error.details.candidates, the items the owner has to choose from.
+export type Resolution<T> = Result<T>;
 
 interface Finder<T> {
   what: string; // "despesa", used in messages
@@ -28,9 +29,16 @@ interface Finder<T> {
   describe: (item: T) => Candidate;
 }
 
-const failure = <T>(code: string, message: string, candidates: Candidate[] = []): Resolution<T> => ({ ok: false, error: { code, message }, candidates });
+const failure = <T>(code: string, message: string, candidates: Candidate[] = []): Resolution<T> =>
+  fail(code, message, candidates.length > 0 ? { candidates } : undefined);
+
+export function candidatesOf(error: DomainError): Candidate[] {
+  const candidates = error.details?.candidates;
+  return Array.isArray(candidates) ? (candidates as Candidate[]) : [];
+}
 
 // Never guesses: one match resolves, several come back as candidates, and nothing is written.
+// Callers that write run this inside the command's transaction, under the same lock.
 async function resolve<T>(ref: Ref, finder: Finder<T>): Promise<Resolution<T>> {
   if (ref.id) {
     const item = await finder.byId(ref.id);
@@ -54,7 +62,7 @@ function describeExpense(e: Expense): Candidate {
   return { id: e.id, label: `${e.name} — ${formatBRL(e.amountCents)} — ${state}` };
 }
 
-export function resolveExpense(db: PrismaClient, ref: Ref, filter: EntryFilter = {}): Promise<Resolution<Expense>> {
+export function resolveExpense(db: Tx, ref: Ref, filter: EntryFilter = {}): Promise<Resolution<Expense>> {
   const where = { deletedAt: null, ...(filter.invoiceId && { invoiceId: filter.invoiceId }), ...(filter.pendingOnly && { status: "pending" as const }) };
   return resolve(ref, {
     what: "despesa",
@@ -73,7 +81,7 @@ function describeIncome(i: Income): Candidate {
   return { id: i.id, label: `${i.name} — ${formatBRL(i.amountCents)} — ${state}` };
 }
 
-export function resolveIncome(db: PrismaClient, ref: Ref, filter: EntryFilter = {}): Promise<Resolution<Income>> {
+export function resolveIncome(db: Tx, ref: Ref, filter: EntryFilter = {}): Promise<Resolution<Income>> {
   const where = { deletedAt: null, ...(filter.invoiceId && { invoiceId: filter.invoiceId }), ...(filter.pendingOnly && { status: "receivable" as const }) };
   return resolve(ref, {
     what: "entrada",
@@ -87,7 +95,7 @@ export function resolveIncome(db: PrismaClient, ref: Ref, filter: EntryFilter = 
   });
 }
 
-export function resolveCategory(db: PrismaClient, ref: Ref): Promise<Resolution<{ id: string; name: string }>> {
+export function resolveCategory(db: Tx, ref: Ref): Promise<Resolution<{ id: string; name: string }>> {
   return resolve(ref, {
     what: "categoria",
     byId: (id) => db.category.findFirst({ where: { id, deletedAt: null }, select: { id: true, name: true } }),
@@ -97,7 +105,7 @@ export function resolveCategory(db: PrismaClient, ref: Ref): Promise<Resolution<
   });
 }
 
-export function resolveTemplate(db: PrismaClient, ref: Ref): Promise<Resolution<RecurringTemplate>> {
+export function resolveTemplate(db: Tx, ref: Ref): Promise<Resolution<RecurringTemplate>> {
   return resolve(ref, {
     what: "recorrência",
     byId: async (id) => {
@@ -110,7 +118,7 @@ export function resolveTemplate(db: PrismaClient, ref: Ref): Promise<Resolution<
   });
 }
 
-export function resolvePlan(db: PrismaClient, ref: Ref): Promise<Resolution<InstallmentPlan>> {
+export function resolvePlan(db: Tx, ref: Ref): Promise<Resolution<InstallmentPlan>> {
   return resolve(ref, {
     what: "compra parcelada",
     byId: async (id) => {

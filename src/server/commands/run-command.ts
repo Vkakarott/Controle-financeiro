@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
-import { fail, ok, type Result } from "@/domain/result";
+import { ok, type DomainError, type Result } from "@/domain/result";
 
 export type Tx = Prisma.TransactionClient;
 
@@ -12,6 +12,10 @@ export interface CommandOutcome<T> {
   result: T;
 }
 
+// The work of a command, run inside the transaction and under the lock that runCommand provides.
+// Services export these so a caller can resolve its inputs and run the work in that same transaction.
+export type CommandBody<T> = (tx: Tx) => Promise<Result<CommandOutcome<T>>>;
+
 export interface CommandReceipt<T> {
   value: T;
   replayed: boolean;
@@ -19,11 +23,11 @@ export interface CommandReceipt<T> {
 
 // Every command takes this lock, so commands run one at a time. The app has a single owner, which
 // makes this cheap, and it turns "check balance, then write" into a safe sequence.
-const COMMAND_LOCK_ID = 727_001;
+export const COMMAND_LOCK_ID = 727_001;
 
 class Rejected extends Error {
-  constructor(readonly code: string, message: string) {
-    super(message);
+  constructor(readonly error: DomainError) {
+    super(error.message);
   }
 }
 
@@ -59,7 +63,7 @@ async function findReplay<T>(tx: Tx, request: StoredRequest & { key: string }): 
   if (!event) return null;
   const stored = event.payload as unknown as { result: T; request?: StoredRequest };
   if (stored.request?.command !== request.command || stored.request.paramsHash !== request.paramsHash) {
-    throw new Rejected("idempotency_key_reused", "Esta chave de operação já foi usada para outro pedido.");
+    throw new Rejected({ code: "idempotency_key_reused", message: "Esta chave de operação já foi usada para outro pedido." });
   }
   return { value: stored.result, replayed: true };
 }
@@ -76,7 +80,7 @@ async function execute<T>(
   if (replay) return replay;
 
   const outcome = await fn(tx);
-  if (!outcome.ok) throw new Rejected(outcome.error.code, outcome.error.message);
+  if (!outcome.ok) throw new Rejected(outcome.error);
 
   const { type, payload, result } = outcome.value;
   const stored = { data: payload, result: result as Prisma.InputJsonValue, request: { ...request } };
@@ -96,16 +100,9 @@ export async function runCommand<T>(
   try {
     return ok(await db.$transaction((tx) => execute(tx, request, fn)));
   } catch (error) {
-    if (error instanceof Rejected) return fail(error.code, error.message);
+    if (error instanceof Rejected) return { ok: false, error: error.error };
     throw error;
   }
-}
-
-// The stored result of a command that already ran with this key, or null. Lets a caller answer a
-// retry before redoing work whose inputs may have changed meanwhile (e.g. resolving a name).
-export async function completedResult(db: PrismaClient, key: string): Promise<{ result: unknown } | null> {
-  const event = await db.ledgerEvent.findUnique({ where: { idempotencyKey: key } });
-  return event ? { result: (event.payload as { result?: unknown }).result ?? null } : null;
 }
 
 export interface MaintenanceOutcome<T> {
@@ -126,7 +123,7 @@ export async function runMaintenance<T>(
   try {
     return ok(await db.$transaction((tx) => maintain(tx, fn)));
   } catch (error) {
-    if (error instanceof Rejected) return fail(error.code, error.message);
+    if (error instanceof Rejected) return { ok: false, error: error.error };
     throw error;
   }
 }
@@ -134,7 +131,7 @@ export async function runMaintenance<T>(
 async function maintain<T>(tx: Tx, fn: (tx: Tx) => Promise<Result<MaintenanceOutcome<T>>>): Promise<T> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(${COMMAND_LOCK_ID})`;
   const outcome = await fn(tx);
-  if (!outcome.ok) throw new Rejected(outcome.error.code, outcome.error.message);
+  if (!outcome.ok) throw new Rejected(outcome.error);
 
   const { type, payload, result, changed } = outcome.value;
   if (changed) {

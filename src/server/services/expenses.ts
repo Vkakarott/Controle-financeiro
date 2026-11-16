@@ -4,7 +4,7 @@ import type { Cents } from "@/domain/money";
 import { fail, ok, type Result } from "@/domain/result";
 import { checkInvoiceMove, checkPayableToday, validateExpenseInput, validatePayment, type ExpenseInput } from "@/domain/validation";
 import type { PrismaClient } from "@/generated/prisma/client";
-import { runCommand, type CommandReceipt, type Tx } from "@/server/commands/run-command";
+import { runCommand, type CommandBody, type CommandReceipt, type Tx } from "@/server/commands/run-command";
 import { fromIso, fromIsoOrNull, toDomainExpense, toDomainReservation } from "@/server/mappers";
 import { definedOnly } from "./changes";
 import { checkCategory, checkCategoryChange } from "./categories";
@@ -27,8 +27,8 @@ async function loadExpense(tx: Tx, id: string) {
   return row ? ok(row) : fail("expense_not_found", "Despesa não encontrada.");
 }
 
-export function createExpense(db: PrismaClient, key: string, input: CreateExpenseInput): Receipt<{ id: string }> {
-  return runCommand(db, { key, command: "createExpense", params: input }, async (tx) => {
+export function createExpenseCommand(input: CreateExpenseInput): CommandBody<{ id: string }> {
+  return async (tx) => {
     const valid = validateExpenseInput({ ...input, invoiceId: input.invoiceId ?? "pending" });
     if (!valid.ok) return valid;
     const invoice = await resolveInvoiceId(tx, input.invoiceId, valid.value.dueDate);
@@ -41,7 +41,11 @@ export function createExpense(db: PrismaClient, key: string, input: CreateExpens
       data: { name, amountCents, categoryId, priority, invoiceId: invoice.value, dueDate: fromIso(dueDate), availableFrom: fromIsoOrNull(availableFrom) },
     });
     return ok({ type: "expense.created", payload: { id: row.id, ...valid.value, invoiceId: invoice.value }, result: { id: row.id } });
-  });
+  };
+}
+
+export function createExpense(db: PrismaClient, key: string, input: CreateExpenseInput): Receipt<{ id: string }> {
+  return runCommand(db, { key, command: "createExpense", params: input }, createExpenseCommand(input));
 }
 
 type ExpenseRow = NonNullable<Awaited<ReturnType<Tx["expense"]["findFirst"]>>>;
@@ -66,8 +70,8 @@ async function revalidate(tx: Tx, row: ExpenseRow, changes: UpdateExpenseInput) 
 }
 
 // Changing the due date does not move the expense to another invoice; pass `invoiceId` to do that.
-export function updateExpense(db: PrismaClient, key: string, id: string, changes: UpdateExpenseInput): Receipt<{ id: string }> {
-  return runCommand(db, { key, command: "updateExpense", params: { id, changes } }, async (tx) => {
+export function updateExpenseCommand(id: string, changes: UpdateExpenseInput): CommandBody<{ id: string }> {
+  return async (tx) => {
     const found = await loadExpense(tx, id);
     if (!found.ok) return found;
     if (found.value.status === "paid") return fail("expense_paid", "Despesa já paga não pode ser alterada.");
@@ -80,11 +84,15 @@ export function updateExpense(db: PrismaClient, key: string, id: string, changes
       data: { name, amountCents, categoryId, priority, invoiceId, dueDate: fromIso(dueDate), availableFrom: fromIsoOrNull(availableFrom) },
     });
     return ok({ type: "expense.updated", payload: { id, changes: definedOnly(changes) as Record<string, string | number | null> }, result: { id } });
-  });
+  };
 }
 
-export function deleteExpense(db: PrismaClient, key: string, id: string): Receipt<{ id: string }> {
-  return runCommand(db, { key, command: "deleteExpense", params: { id } }, async (tx) => {
+export function updateExpense(db: PrismaClient, key: string, id: string, changes: UpdateExpenseInput): Receipt<{ id: string }> {
+  return runCommand(db, { key, command: "updateExpense", params: { id, changes } }, updateExpenseCommand(id, changes));
+}
+
+export function deleteExpenseCommand(id: string): CommandBody<{ id: string }> {
+  return async (tx) => {
     const found = await loadExpense(tx, id);
     if (!found.ok) return found;
     if (found.value.status === "paid") return fail("expense_paid", "Despesa já paga não pode ser excluída.");
@@ -92,7 +100,11 @@ export function deleteExpense(db: PrismaClient, key: string, id: string): Receip
     await releaseReservations(tx, id);
     await tx.expense.update({ where: { id }, data: { deletedAt: new Date() } });
     return ok({ type: "expense.deleted", payload: { id }, result: { id } });
-  });
+  };
+}
+
+export function deleteExpense(db: PrismaClient, key: string, id: string): Receipt<{ id: string }> {
+  return runCommand(db, { key, command: "deleteExpense", params: { id } }, deleteExpenseCommand(id));
 }
 
 async function releaseReservations(tx: Tx, expenseId: string): Promise<void> {
@@ -106,8 +118,8 @@ async function releaseReservations(tx: Tx, expenseId: string): Promise<void> {
 // balance may legitimately go below zero, and refusing a payment that already happened helps nobody.
 // `today` is not part of the input: it is not what the owner asked for, and keeping it out of the
 // idempotency hash lets a retry on another day still be recognized as the same request.
-export function payExpense(db: PrismaClient, key: string, input: PayExpenseInput, today: IsoDate): Receipt<{ id: string; paidCents: Cents }> {
-  return runCommand(db, { key, command: "payExpense", params: input }, async (tx) => {
+export function payExpenseCommand(input: PayExpenseInput, today: IsoDate): CommandBody<{ id: string; paidCents: Cents }> {
+  return async (tx) => {
     const found = await loadExpense(tx, input.expenseId);
     if (!found.ok) return found;
 
@@ -124,5 +136,9 @@ export function payExpense(db: PrismaClient, key: string, input: PayExpenseInput
     });
     await releaseReservations(tx, expense.id);
     return ok({ type: "expense.paid", payload: { id: expense.id, paidCents, paidAt: input.paidAt }, result: { id: expense.id, paidCents } });
-  });
+  };
+}
+
+export function payExpense(db: PrismaClient, key: string, input: PayExpenseInput, today: IsoDate): Receipt<{ id: string; paidCents: Cents }> {
+  return runCommand(db, { key, command: "payExpense", params: input }, payExpenseCommand(input, today));
 }

@@ -3,7 +3,7 @@ import type { Cents } from "@/domain/money";
 import { fail, ok, type Result } from "@/domain/result";
 import { checkInvoiceMove, validateIncomeInput, validateReceipt, type IncomeInput } from "@/domain/validation";
 import type { PrismaClient } from "@/generated/prisma/client";
-import { runCommand, type CommandReceipt, type Tx } from "@/server/commands/run-command";
+import { runCommand, type CommandBody, type CommandReceipt, type Tx } from "@/server/commands/run-command";
 import { fromIso, toDomainIncome } from "@/server/mappers";
 import { definedOnly } from "./changes";
 import { checkCategory, checkCategoryChange } from "./categories";
@@ -25,8 +25,8 @@ async function loadIncome(tx: Tx, id: string) {
   return row ? ok(row) : fail("income_not_found", "Entrada não encontrada.");
 }
 
-export function createIncome(db: PrismaClient, key: string, input: CreateIncomeInput): Receipt<{ id: string }> {
-  return runCommand(db, { key, command: "createIncome", params: input }, async (tx) => {
+export function createIncomeCommand(input: CreateIncomeInput): CommandBody<{ id: string }> {
+  return async (tx) => {
     const valid = validateIncomeInput({ ...input, invoiceId: input.invoiceId ?? "pending" });
     if (!valid.ok) return valid;
     const invoice = await resolveInvoiceId(tx, input.invoiceId, valid.value.expectedDate);
@@ -39,12 +39,16 @@ export function createIncome(db: PrismaClient, key: string, input: CreateIncomeI
       data: { name, amountCents, categoryId, invoiceId: invoice.value, expectedDate: fromIso(expectedDate) },
     });
     return ok({ type: "income.created", payload: { id: row.id, ...valid.value, invoiceId: invoice.value }, result: { id: row.id } });
-  });
+  };
+}
+
+export function createIncome(db: PrismaClient, key: string, input: CreateIncomeInput): Receipt<{ id: string }> {
+  return runCommand(db, { key, command: "createIncome", params: input }, createIncomeCommand(input));
 }
 
 // Changing the expected date does not move the income to another invoice; pass `invoiceId` to do that.
-export function updateIncome(db: PrismaClient, key: string, id: string, changes: UpdateIncomeInput): Receipt<{ id: string }> {
-  return runCommand(db, { key, command: "updateIncome", params: { id, changes } }, async (tx) => {
+export function updateIncomeCommand(id: string, changes: UpdateIncomeInput): CommandBody<{ id: string }> {
+  return async (tx) => {
     const found = await loadIncome(tx, id);
     if (!found.ok) return found;
     if (found.value.status === "received") return fail("income_received", "Entrada já recebida não pode ser alterada.");
@@ -65,22 +69,30 @@ export function updateIncome(db: PrismaClient, key: string, id: string, changes:
       data: { name, amountCents, categoryId, invoiceId: invoice.value, expectedDate: fromIso(expectedDate) },
     });
     return ok({ type: "income.updated", payload: { id, changes: defined as Record<string, string | number | null> }, result: { id } });
-  });
+  };
 }
 
-export function deleteIncome(db: PrismaClient, key: string, id: string): Receipt<{ id: string }> {
-  return runCommand(db, { key, command: "deleteIncome", params: { id } }, async (tx) => {
+export function updateIncome(db: PrismaClient, key: string, id: string, changes: UpdateIncomeInput): Receipt<{ id: string }> {
+  return runCommand(db, { key, command: "updateIncome", params: { id, changes } }, updateIncomeCommand(id, changes));
+}
+
+export function deleteIncomeCommand(id: string): CommandBody<{ id: string }> {
+  return async (tx) => {
     const found = await loadIncome(tx, id);
     if (!found.ok) return found;
     if (found.value.status === "received") return fail("income_received", "Entrada já recebida não pode ser excluída.");
 
     await tx.income.update({ where: { id }, data: { deletedAt: new Date() } });
     return ok({ type: "income.deleted", payload: { id }, result: { id } });
-  });
+  };
 }
 
-export function receiveIncome(db: PrismaClient, key: string, input: ReceiveIncomeInput, today: IsoDate): Receipt<{ id: string; receivedCents: Cents }> {
-  return runCommand(db, { key, command: "receiveIncome", params: input }, async (tx) => {
+export function deleteIncome(db: PrismaClient, key: string, id: string): Receipt<{ id: string }> {
+  return runCommand(db, { key, command: "deleteIncome", params: { id } }, deleteIncomeCommand(id));
+}
+
+export function receiveIncomeCommand(input: ReceiveIncomeInput, today: IsoDate): CommandBody<{ id: string; receivedCents: Cents }> {
+  return async (tx) => {
     const found = await loadIncome(tx, input.incomeId);
     if (!found.ok) return found;
 
@@ -95,5 +107,9 @@ export function receiveIncome(db: PrismaClient, key: string, input: ReceiveIncom
     });
     const payload = { id: income.id, receivedCents, receivedAt: input.receivedAt };
     return ok({ type: "income.received", payload, result: { id: income.id, receivedCents } });
-  });
+  };
+}
+
+export function receiveIncome(db: PrismaClient, key: string, input: ReceiveIncomeInput, today: IsoDate): Receipt<{ id: string; receivedCents: Cents }> {
+  return runCommand(db, { key, command: "receiveIncome", params: input }, receiveIncomeCommand(input, today));
 }
