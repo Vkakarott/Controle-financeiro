@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 export function Disclosure({ label, children, className, align = "left" }: { label: string; children: ReactNode; className?: string; align?: "left" | "right" }) {
   return (
     <details className={cn("group relative", className)}>
-      <summary className="cursor-pointer list-none rounded-md border border-zinc-300 px-2.5 py-1 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800">
+      <summary className="w-fit cursor-pointer list-none rounded-md border border-zinc-300 px-2.5 py-1 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800">
         {label}
       </summary>
       <div

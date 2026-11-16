@@ -31,13 +31,14 @@ export function InvoiceDetail({ detail, options, expenseActions, incomeActions, 
   );
 }
 
+// No overflow container around these tables: it would clip the absolute "Ações" panels.
 const th = "px-2 py-1 text-left text-xs font-medium text-zinc-500";
 const td = "px-2 py-1.5 align-top";
 
 function ExpenseTable({ expenses, actions }: { expenses: DetailExpense[]; actions?: (e: DetailExpense) => ReactNode }) {
   if (expenses.length === 0) return <Empty>Nenhuma despesa nesta fatura.</Empty>;
   return (
-    <div className="overflow-x-auto">
+    <div>
       <h3 className="mb-1 text-sm font-semibold">Despesas</h3>
       <table className="w-full text-sm">
         <thead>
@@ -77,7 +78,7 @@ function expenseSituation(e: DetailExpense): string {
 function IncomeTable({ incomes, actions }: { incomes: Income[]; actions?: (i: Income) => ReactNode }) {
   if (incomes.length === 0) return <Empty>Nenhuma entrada nesta fatura.</Empty>;
   return (
-    <div className="overflow-x-auto">
+    <div>
       <h3 className="mb-1 text-sm font-semibold">Entradas</h3>
       <table className="w-full text-sm">
         <thead>
