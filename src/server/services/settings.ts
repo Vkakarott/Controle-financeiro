@@ -31,16 +31,18 @@ export function setInvoiceStartDay(db: PrismaClient, key: string, day: number): 
   return runCommand(db, { key, command: "setInvoiceStartDay", params: { day } }, setInvoiceStartDayCommand(day));
 }
 
-function checkOpening(balanceCents: Cents, date: IsoDate): Result<true> {
+function checkOpening(balanceCents: Cents, date: IsoDate, today: IsoDate): Result<true> {
   if (!isStorableCents(balanceCents)) return fail("invalid_amount", "Saldo inválido.");
-  return isIsoDate(date) ? ok(true) : fail("invalid_date", "Data inválida.");
+  if (!isIsoDate(date)) return fail("invalid_date", "Data inválida.");
+  const future = checkNotFuture(date, today, "future_opening_date", "A data do saldo inicial");
+  return future ? fail(future.code, future.message) : ok(true);
 }
 
 // The real account balance on a given day, informed by the owner. It can only be set once;
 // later corrections go through adjustRealBalance so the history stays explainable.
-export function setOpeningBalanceCommand(input: { balanceCents: Cents; date: IsoDate }): CommandBody<{ balanceCents: Cents }> {
+export function setOpeningBalanceCommand(input: { balanceCents: Cents; date: IsoDate }, today: IsoDate): CommandBody<{ balanceCents: Cents }> {
   return async (tx) => {
-    const valid = checkOpening(input.balanceCents, input.date);
+    const valid = checkOpening(input.balanceCents, input.date, today);
     if (!valid.ok) return valid;
     const current = await tx.settings.findUnique({ where: { id: SETTINGS_ID } });
     if (current?.openingBalanceCents != null) return fail("opening_balance_already_set", "O saldo inicial já foi informado. Use um ajuste de saldo.");
@@ -51,8 +53,8 @@ export function setOpeningBalanceCommand(input: { balanceCents: Cents; date: Iso
   };
 }
 
-export function setOpeningBalance(db: PrismaClient, key: string, input: { balanceCents: Cents; date: IsoDate }): Receipt<{ balanceCents: Cents }> {
-  return runCommand(db, { key, command: "setOpeningBalance", params: input }, setOpeningBalanceCommand(input));
+export function setOpeningBalance(db: PrismaClient, key: string, input: { balanceCents: Cents; date: IsoDate }, today: IsoDate): Receipt<{ balanceCents: Cents }> {
+  return runCommand(db, { key, command: "setOpeningBalance", params: input }, setOpeningBalanceCommand(input, today));
 }
 
 function balanceOn(opening: Opening, state: MoneyState, date: IsoDate): Cents {

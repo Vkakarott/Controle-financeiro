@@ -34,7 +34,7 @@ async function income(key: string, name: string, amountCents: number, expectedDa
 
 // September is settled, October is closed (one unpaid bill) and November is open.
 async function seedScenario(): Promise<void> {
-  await setOpeningBalance(prisma, "open", { balanceCents: 100_000, date: "2026-09-01" });
+  await setOpeningBalance(prisma, "open", { balanceCents: 100_000, date: "2026-09-01" }, "2026-12-31");
   await ensureInvoices(prisma, "2026-09-10");
   await expense("e-gas", "Gás", 3_000, "2026-09-10", "2026-09-10");
   await ensureInvoices(prisma, "2026-10-15");
@@ -144,7 +144,7 @@ describe("getDashboard", () => {
 
 describe("getDashboard consistency", () => {
   it("reads from a single snapshot: a command committed halfway through is not seen", async () => {
-    await setOpeningBalance(prisma, "open", { balanceCents: 100_000, date: "2026-11-01" });
+    await setOpeningBalance(prisma, "open", { balanceCents: 100_000, date: "2026-11-01" }, "2026-12-31");
     await ensureInvoices(prisma, TODAY);
     const before = await getDashboard(prisma, TODAY);
     const writer = createTestPrisma();

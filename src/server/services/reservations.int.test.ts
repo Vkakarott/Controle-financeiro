@@ -28,7 +28,7 @@ async function balances() {
   return result.value;
 }
 
-const open = (cents: number) => setOpeningBalance(prisma, `open-${cents}`, { balanceCents: cents, date: "2026-11-01" });
+const open = (cents: number) => setOpeningBalance(prisma, `open-${cents}`, { balanceCents: cents, date: "2026-11-01" }, "2026-12-31");
 
 describe("opening balance and adjustments", () => {
   it("is required before any balance is computed", async () => {
@@ -69,6 +69,12 @@ describe("opening balance and adjustments", () => {
     });
     expect(await prisma.balanceAdjustment.count()).toBe(0);
     expect((await adjustRealBalance(prisma, "a2", { targetCents: 90_000, date: "2026-11-01" }, "2026-12-31")).ok).toBe(true);
+  });
+
+  it("refuses an opening balance dated after today", async () => {
+    const result = await setOpeningBalance(prisma, "o1", { balanceCents: 1_000, date: "2026-11-16" }, "2026-11-15");
+    expect(result).toMatchObject({ ok: false, error: { code: "future_opening_date" } });
+    expect((await readSettings(prisma)).opening).toBeNull();
   });
 
   it("turns a stated real balance into a dated adjustment", async () => {

@@ -84,7 +84,7 @@ function registerOpeningBalance(server: McpServer, { db, today }: McpDeps): void
         const balance = parseAmount(args.balance, "balance");
         if (!balance.ok) return balance;
         const date = args.date ?? today();
-        return withResult(await setOpeningBalanceCommand({ balanceCents: balance.value, date })(tx), { date });
+        return withResult(await setOpeningBalanceCommand({ balanceCents: balance.value, date }, today())(tx), { date });
       },
       (r) => `Saldo inicial registrado: ${formatBRL(r.balanceCents)} em ${formatBrDate(r.date)}.`,
     ),

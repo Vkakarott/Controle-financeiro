@@ -107,6 +107,11 @@ describe("money tools", () => {
     expect(refused.text).toContain("R$ 500,00");
   });
 
+  it("refuses an opening balance dated in the future", async () => {
+    await resetDatabase(prisma);
+    expect(await call("set_opening_balance", { balance: "10", date: "2026-11-16" })).toMatchObject({ isError: true, data: { code: "future_opening_date" } });
+  });
+
   it("adjusts the real balance, refuses a second opening balance and sets the start day", async () => {
     expect((await call("adjust_real_balance", { realBalance: "950", reason: "tarifa" })).text).toContain("-R$ 50,00");
     expect(await call("set_opening_balance", { balance: "10" })).toMatchObject({ isError: true, data: { code: "opening_balance_already_set" } });

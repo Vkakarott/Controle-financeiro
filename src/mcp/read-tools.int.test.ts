@@ -21,7 +21,7 @@ afterAll(async () => {
 });
 
 async function seed(): Promise<void> {
-  await setOpeningBalance(prisma, "open", { balanceCents: 200_000, date: "2026-11-01" });
+  await setOpeningBalance(prisma, "open", { balanceCents: 200_000, date: "2026-11-01" }, "2026-12-31");
   await createExpense(prisma, "e1", { name: "Wi-Fi", amountCents: 12_000, dueDate: "2026-11-20", priority: "high" });
   await createExpense(prisma, "e2", { name: "Aluguel", amountCents: 150_000, dueDate: "2026-11-10" });
   await createIncome(prisma, "i1", { name: "Salário", amountCents: 500_000, expectedDate: "2026-11-25" });
