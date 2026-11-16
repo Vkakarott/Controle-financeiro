@@ -1,7 +1,7 @@
 import type { IsoDate } from "@/domain/date";
 import type { Cents } from "@/domain/money";
 import { fail, ok, type Result } from "@/domain/result";
-import { validateIncomeInput, validateReceipt, type IncomeInput } from "@/domain/validation";
+import { checkInvoiceMove, validateIncomeInput, validateReceipt, type IncomeInput } from "@/domain/validation";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { runCommand, type CommandReceipt, type Tx } from "@/server/commands/run-command";
 import { fromIso, toDomainIncome } from "@/server/mappers";
@@ -48,6 +48,8 @@ export function updateIncome(db: PrismaClient, key: string, id: string, changes:
     const found = await loadIncome(tx, id);
     if (!found.ok) return found;
     if (found.value.status === "received") return fail("income_received", "Entrada já recebida não pode ser alterada.");
+    const move = checkInvoiceMove(found.value, changes.invoiceId);
+    if (!move.ok) return move;
 
     const defined = definedOnly(changes);
     const valid = validateIncomeInput({ ...toDomainIncome(found.value), ...defined });

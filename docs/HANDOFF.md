@@ -43,6 +43,7 @@ Branch local: `feat/redesign-phase-0` (nada foi enviado a remoto).
 - **Pagamento e recebimento são imutáveis, sem estorno:** despesa paga ou entrada recebida não pode ser editada nem excluída. Correções de saldo passam por ajuste.
 - **Saldo inicial uma vez só:** `Settings.openingBalanceCents` e `Settings.openingDate` são gravados juntos (constraint) e não mudam depois. Correções viram `BalanceAdjustment` com a diferença datada (`deltaCents <> 0`), e o histórico continua explicável.
 - **Data anterior à primeira fatura exige `invoiceId`:** o sistema não adivinha nem cria faturas para trás; responde `date_before_first_invoice`.
+- **Lançamento gerado não muda de fatura:** despesa ou entrada criada por modelo recorrente ou plano de parcelas é recusada (`generated_entry_move`) se pedir outro `invoiceId`. A materialização confere "este modelo/parcela já está nesta fatura?"; mover faria o sistema recriá-lo (duplicando) ou colidir com o próximo. A data pode mudar dentro da mesma fatura; para mover, excluir e criar um avulso.
 - **Comandos serializados por advisory lock** (`pg_advisory_xact_lock`): um comando por vez, o que torna "conferir saldo e gravar" seguro. Custo baixo por haver um único dono.
 
 ## Decisões minhas e custo se estiverem erradas

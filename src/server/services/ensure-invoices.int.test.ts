@@ -1,7 +1,8 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createTestPrisma, resetDatabase } from "@/server/testing/db";
 import { ensureInvoices } from "./ensure-invoices";
-import { createExpense, deleteExpense } from "./expenses";
+import { createExpense, deleteExpense, updateExpense } from "./expenses";
+import { updateIncome } from "./incomes";
 import { setInvoiceStartDay } from "./settings";
 
 const prisma = createTestPrisma();
@@ -128,5 +129,24 @@ describe("ensureInvoices", () => {
 
     const invoice = await prisma.invoice.findFirstOrThrow();
     expect([iso(invoice.periodStart), iso(invoice.periodEnd)]).toEqual(["2026-11-10", "2026-12-09"]);
+  });
+
+  it("never lets a generated entry change invoice, so materialization cannot duplicate it", async () => {
+    const template = await prisma.recurringTemplate.create({ data: internet });
+    const salary = await prisma.recurringTemplate.create({ data: { kind: "income", name: "Salário", amountCents: 500_000, dayOfMonth: 5 } });
+    await ensure("2026-11-15");
+    const later = await createExpense(prisma, "e1", { name: "Seguro", amountCents: 1_000, dueDate: "2026-12-10" });
+    if (!later.ok) throw new Error(later.error.code);
+    const december = (await prisma.expense.findUniqueOrThrow({ where: { id: later.value.value.id } })).invoiceId;
+    const expense = await prisma.expense.findFirstOrThrow({ where: { templateId: template.id } });
+    const income = await prisma.income.findFirstOrThrow({ where: { templateId: salary.id } });
+
+    expect(await updateExpense(prisma, "u1", expense.id, { invoiceId: december })).toMatchObject({ ok: false, error: { code: "generated_entry_move" } });
+    expect(await updateIncome(prisma, "u2", income.id, { invoiceId: december })).toMatchObject({ ok: false, error: { code: "generated_entry_move" } });
+    expect((await updateExpense(prisma, "u3", expense.id, { dueDate: "2026-11-20" })).ok).toBe(true);
+
+    await ensure("2026-11-16");
+    expect(await prisma.expense.count({ where: { templateId: template.id } })).toBe(1);
+    expect(await prisma.income.count({ where: { templateId: salary.id } })).toBe(1);
   });
 });

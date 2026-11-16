@@ -2,7 +2,7 @@ import { checkAmountCoversReservations } from "@/domain/balance";
 import type { IsoDate } from "@/domain/date";
 import type { Cents } from "@/domain/money";
 import { fail, ok, type Result } from "@/domain/result";
-import { checkPayableToday, validateExpenseInput, validatePayment, type ExpenseInput } from "@/domain/validation";
+import { checkInvoiceMove, checkPayableToday, validateExpenseInput, validatePayment, type ExpenseInput } from "@/domain/validation";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { runCommand, type CommandReceipt, type Tx } from "@/server/commands/run-command";
 import { fromIso, fromIsoOrNull, toDomainExpense, toDomainReservation } from "@/server/mappers";
@@ -53,6 +53,8 @@ async function checkReservationsCovered(tx: Tx, id: string, amountCents: Cents):
 
 // Everything an update must satisfy, read in the same transaction (and under the command lock).
 async function revalidate(tx: Tx, row: ExpenseRow, changes: UpdateExpenseInput) {
+  const move = checkInvoiceMove(row, changes.invoiceId);
+  if (!move.ok) return move;
   const valid = validateExpenseInput({ ...toDomainExpense(row), ...definedOnly(changes) });
   if (!valid.ok) return valid;
   const category = await checkCategoryChange(tx, changes.categoryId);

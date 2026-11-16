@@ -120,3 +120,21 @@ export function validateInvoices(invoices: readonly Invoice[]): Result<true> {
   }
   return ok(true);
 }
+
+export interface GeneratedOrigin {
+  invoiceId: string;
+  templateId: string | null;
+  installmentPlanId?: string | null;
+}
+
+// An entry created by a recurring template or an installment plan is tied to its invoice: the
+// materialization checks "is this template/installment already in this invoice?". Moving it would
+// make that check create it again (or collide with the next one), so it is refused. Its date can
+// still change inside the same invoice; to move it, delete it and create a regular entry.
+export function checkInvoiceMove(entry: GeneratedOrigin, targetInvoiceId: string | undefined): Result<true> {
+  const moving = targetInvoiceId !== undefined && targetInvoiceId !== entry.invoiceId;
+  const generated = entry.templateId !== null || (entry.installmentPlanId ?? null) !== null;
+  return moving && generated
+    ? fail("generated_entry_move", "Lançamento de recorrência ou parcelamento não pode mudar de fatura. Exclua e crie um avulso.")
+    : ok(true);
+}
