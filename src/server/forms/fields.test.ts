@@ -22,6 +22,7 @@ describe("form fields", () => {
     expect(money(form({ v: "-10" }), "v", "o valor")).toEqual(ok(-1_000));
     expect(codeOf(money(form({ v: "abc" }), "v", "o valor"))).toBe("invalid_amount");
     expect(optionalMoney(form({ v: "" }), "v", "o valor")).toEqual(ok(null));
+    expect(codeOf(money(form({ v: "99.999.999,99" }), "v", "o valor"))).toBe("amount_too_large");
   });
 
   it("reads ISO dates from date inputs", () => {

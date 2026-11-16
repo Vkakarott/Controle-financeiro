@@ -1,5 +1,5 @@
 import type { IsoDate } from "./date";
-import { formatBRL, sumCents, type Cents } from "./money";
+import { AMOUNT_TOO_LARGE, formatBRL, isStorableCents, sumCents, type Cents } from "./money";
 import { fail, ok, type Result } from "./result";
 import type { BalanceAdjustment, Expense, Income, Reservation } from "./types";
 
@@ -83,6 +83,7 @@ export function checkReservation(
 ): Result<true> {
   if (expense.status === "paid") return fail("expense_paid", "Despesa já paga não pode ser reservada.");
   if (!Number.isSafeInteger(amountCents) || amountCents <= 0) return fail("invalid_amount", "O valor deve ser maior que zero.");
+  if (!isStorableCents(amountCents)) return fail("amount_too_large", AMOUNT_TOO_LARGE);
   if (amountCents > reservableCents(expense, reservations)) {
     return fail("exceeds_expense", "A reserva não pode passar do valor da despesa.");
   }

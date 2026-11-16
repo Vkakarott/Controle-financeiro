@@ -11,6 +11,15 @@ export function isCents(value: unknown): value is Cents {
   return typeof value === "number" && Number.isSafeInteger(value);
 }
 
+// Largest amount a money column holds (Postgres integer): R$ 21.474.836,47. Anything bigger is
+// refused as input instead of failing deep inside the database.
+export const MAX_AMOUNT_CENTS = 2_147_483_647;
+export const AMOUNT_TOO_LARGE = "Valor alto demais: o máximo é R$ 21.474.836,47.";
+
+export function isStorableCents(value: unknown): value is Cents {
+  return isCents(value) && Math.abs(value) <= MAX_AMOUNT_CENTS;
+}
+
 export function sumCents(values: readonly Cents[]): Cents {
   const total = values.reduce((sum, value) => sum + value, 0);
   if (!Number.isSafeInteger(total)) throw new RangeError("Sum of cents is not a safe integer");
@@ -43,6 +52,7 @@ export function parseBRL(input: string): Result<Cents> {
   if (cents === null || !Number.isSafeInteger(cents)) {
     return fail("invalid_amount", `Valor inválido: "${input}".`);
   }
+  if (cents > MAX_AMOUNT_CENTS) return fail("amount_too_large", AMOUNT_TOO_LARGE);
   return ok(negative ? -cents : cents);
 }
 

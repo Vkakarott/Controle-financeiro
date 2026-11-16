@@ -1,5 +1,5 @@
 import { formatBrDate, isIsoDate, type IsoDate } from "./date";
-import { isCents, type Cents } from "./money";
+import { AMOUNT_TOO_LARGE, isCents, isStorableCents, type Cents } from "./money";
 import { fail, ok, type DomainError, type Result } from "./result";
 import { PRIORITIES, type Expense, type Income, type Invoice, type Priority } from "./types";
 
@@ -30,7 +30,8 @@ export function checkName(name: string): Check {
 }
 
 export function checkPositiveCents(value: unknown, code = "invalid_amount"): Check {
-  return isCents(value) && value > 0 ? null : error(code, "O valor deve ser maior que zero.");
+  if (!isCents(value) || value <= 0) return error(code, "O valor deve ser maior que zero.");
+  return isStorableCents(value) ? null : error("amount_too_large", AMOUNT_TOO_LARGE);
 }
 
 export function checkDate(value: unknown, code: string, label: string): Check {

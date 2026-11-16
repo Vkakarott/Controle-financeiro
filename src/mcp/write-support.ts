@@ -45,7 +45,8 @@ export async function runOperation(
 
 export function parseAmount(text: string, what: string): Result<Cents> {
   const cents = parseBRL(text);
-  return cents.ok ? cents : fail("invalid_amount", `Valor inválido em ${what}: "${text}".`);
+  if (cents.ok || cents.error.code === "amount_too_large") return cents;
+  return fail("invalid_amount", `Valor inválido em ${what}: "${text}".`);
 }
 
 export function parseOptionalAmount(text: string | undefined, what: string): Result<Cents | undefined> {

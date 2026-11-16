@@ -24,7 +24,8 @@ export function money(form: FormData, name: string, label: string): Result<Cents
   const value = raw(form, name);
   if (value === "") return fail("required", `Informe ${label}.`);
   const cents = parseBRL(value);
-  return cents.ok ? cents : fail("invalid_amount", `Valor inválido em ${label}.`);
+  if (cents.ok || cents.error.code === "amount_too_large") return cents;
+  return fail("invalid_amount", `Valor inválido em ${label}.`);
 }
 
 export function optionalMoney(form: FormData, name: string, label: string): Result<Cents | null> {

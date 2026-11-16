@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatBRL, isCents, parseBRL, sumCents } from "./money";
+import { formatBRL, isCents, isStorableCents, MAX_AMOUNT_CENTS, parseBRL, sumCents } from "./money";
 
 describe("parseBRL", () => {
   it.each([
@@ -70,5 +70,14 @@ describe("sumCents and isCents", () => {
     expect(isCents(10.5)).toBe(false);
     expect(isCents("100")).toBe(false);
     expect(isCents(Number.NaN)).toBe(false);
+  });
+});
+
+describe("amount limits", () => {
+  it("refuses amounts above what the database holds", () => {
+    expect(parseBRL("21.474.836,47")).toEqual({ ok: true, value: MAX_AMOUNT_CENTS });
+    expect(parseBRL("21.474.836,48")).toMatchObject({ ok: false, error: { code: "amount_too_large" } });
+    expect(isStorableCents(-MAX_AMOUNT_CENTS)).toBe(true);
+    expect(isStorableCents(MAX_AMOUNT_CENTS + 1)).toBe(false);
   });
 });

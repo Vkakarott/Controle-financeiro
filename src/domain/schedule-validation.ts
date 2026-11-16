@@ -27,6 +27,13 @@ export interface PlanInput {
 
 const isPositiveInt = (value: unknown): boolean => Number.isInteger(value) && (value as number) >= 1;
 
+// Generous limits that keep every number far inside the database integer range.
+export const MAX_INSTALLMENTS = 999;
+export const MAX_TEMPLATE_MONTHS = 999;
+export const MAX_RELEASE_DAYS = 365;
+
+const withinLimit = (value: unknown, max: number): boolean => isPositiveInt(value) && (value as number) <= max;
+
 function checkDayOfMonth(day: unknown): Check {
   return Number.isInteger(day) && (day as number) >= 1 && (day as number) <= 31
     ? null
@@ -45,7 +52,7 @@ function checkExpenseOnly(input: TemplateInput): Check {
 
 function checkDaysBefore(days: number | null | undefined): Check {
   if (days == null) return null;
-  return Number.isInteger(days) && days >= 0 ? null : error("invalid_available_days", "Dias de liberação inválidos.");
+  return Number.isInteger(days) && days >= 0 && days <= MAX_RELEASE_DAYS ? null : error("invalid_available_days", `Dias de liberação: de 0 a ${MAX_RELEASE_DAYS}.`);
 }
 
 function checkSpan(startDate: IsoDate | null | undefined, months: number | null | undefined): Check {
@@ -54,7 +61,7 @@ function checkSpan(startDate: IsoDate | null | undefined, months: number | null 
     if (invalid) return invalid;
   }
   if (months == null) return null;
-  if (!isPositiveInt(months)) return error("invalid_months", "A quantidade de meses deve ser de pelo menos 1.");
+  if (!withinLimit(months, MAX_TEMPLATE_MONTHS)) return error("invalid_months", `A quantidade de meses deve ser de 1 a ${MAX_TEMPLATE_MONTHS}.`);
   return startDate == null ? error("months_requires_start", "Informe a data de início para limitar a quantidade de meses.") : null;
 }
 
@@ -88,7 +95,7 @@ export function validatePlanInput(input: PlanInput): Result<Required<PlanInput>>
   const problem = firstError([
     checkName(input.description),
     checkPositiveCents(input.amountCents),
-    isPositiveInt(input.totalInstallments) ? null : error("invalid_installments", "A quantidade de parcelas deve ser de pelo menos 1."),
+    withinLimit(input.totalInstallments, MAX_INSTALLMENTS) ? null : error("invalid_installments", `A quantidade de parcelas deve ser de 1 a ${MAX_INSTALLMENTS}.`),
     checkDayOfMonth(input.dayOfMonth),
     checkPriority(priority),
   ]);

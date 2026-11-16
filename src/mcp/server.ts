@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { McpDeps } from "./deps";
 import { registerEntryTools } from "./entry-tools";
+import { guardTools } from "./guard";
 import { registerMoneyTools } from "./money-tools";
 import { registerReadTools } from "./read-tools";
 import { registerRegistryTools } from "./registry-tools";
@@ -15,7 +16,7 @@ const INSTRUCTIONS = [
 
 // A new server per request: the endpoint is stateless, and every tool reads fresh data.
 export function createMcpServer(deps: McpDeps): McpServer {
-  const server = new McpServer({ name: "controle-financeiro", version: "1.0.0" }, { instructions: INSTRUCTIONS });
+  const server = guardTools(new McpServer({ name: "controle-financeiro", version: "1.0.0" }, { instructions: INSTRUCTIONS }));
   registerReadTools(server, deps);
   registerEntryTools(server, deps);
   registerMoneyTools(server, deps);

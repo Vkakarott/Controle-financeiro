@@ -1,7 +1,7 @@
 import { deltaForTargetBalance, realBalanceOn } from "@/domain/balance";
 import { isIsoDate, type IsoDate } from "@/domain/date";
 import { isValidInvoiceStartDay, MIN_INVOICE_START_DAY } from "@/domain/invoice-period";
-import { isCents, type Cents } from "@/domain/money";
+import { isStorableCents, type Cents } from "@/domain/money";
 import { fail, ok, type Result } from "@/domain/result";
 import { checkNotFuture } from "@/domain/validation";
 import type { PrismaClient } from "@/generated/prisma/client";
@@ -28,7 +28,7 @@ export function setInvoiceStartDay(db: PrismaClient, key: string, day: number): 
 }
 
 function checkOpening(balanceCents: Cents, date: IsoDate): Result<true> {
-  if (!Number.isSafeInteger(balanceCents)) return fail("invalid_amount", "Saldo inválido.");
+  if (!isStorableCents(balanceCents)) return fail("invalid_amount", "Saldo inválido.");
   return isIsoDate(date) ? ok(true) : fail("invalid_date", "Data inválida.");
 }
 
@@ -61,7 +61,7 @@ export function adjustRealBalance(
   today: IsoDate,
 ): Receipt<{ deltaCents: Cents }> {
   return runCommand(db, { key, command: "adjustRealBalance", params: input }, async (tx) => {
-    if (!isCents(input.targetCents)) return fail("invalid_amount", "Saldo inválido.");
+    if (!isStorableCents(input.targetCents)) return fail("invalid_amount", "Saldo inválido.");
     if (!isIsoDate(input.date)) return fail("invalid_date", "Data inválida.");
     const future = checkNotFuture(input.date, today, "future_adjustment_date", "A data do ajuste");
     if (future) return fail(future.code, future.message);
@@ -72,6 +72,7 @@ export function adjustRealBalance(
 
     const deltaCents = deltaForTargetBalance(balanceOn(opening, state, input.date), input.targetCents);
     if (deltaCents === 0) return fail("no_adjustment_needed", "O saldo informado já é o saldo nessa data.");
+    if (!isStorableCents(deltaCents)) return fail("amount_too_large", "A diferença para esse saldo é grande demais.");
     await tx.balanceAdjustment.create({ data: { date: fromIso(input.date), deltaCents, reason: input.reason ?? null } });
     return ok({ type: "balance.adjusted", payload: { ...input, deltaCents }, result: { deltaCents } });
   });
