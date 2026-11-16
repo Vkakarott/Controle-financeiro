@@ -49,28 +49,35 @@ describe("opening balance and adjustments", () => {
     const id = await expense("e1", 20_000);
     await payExpense(prisma, "p1", { expenseId: id, paidAt: "2026-11-10" }, "2026-12-31");
 
-    const result = await adjustRealBalance(prisma, "a1", { targetCents: 95_000, date: "2026-11-05" });
+    const result = await adjustRealBalance(prisma, "a1", { targetCents: 95_000, date: "2026-11-05" }, "2026-12-31");
     expect(result.ok && result.value.value).toEqual({ deltaCents: -5_000 });
     expect((await balances()).realCents).toBe(75_000);
   });
 
+  it("refuses an adjustment dated after today", async () => {
+    await open(100_000);
+    const result = await adjustRealBalance(prisma, "a1", { targetCents: 90_000, date: "2026-11-16" }, "2026-11-15");
+    expect(result).toMatchObject({ ok: false, error: { code: "future_adjustment_date" } });
+    expect(await prisma.balanceAdjustment.count()).toBe(0);
+  });
+
   it("refuses an adjustment dated before the opening balance", async () => {
     await open(100_000);
-    expect(await adjustRealBalance(prisma, "a1", { targetCents: 90_000, date: "2026-10-31" })).toMatchObject({
+    expect(await adjustRealBalance(prisma, "a1", { targetCents: 90_000, date: "2026-10-31" }, "2026-12-31")).toMatchObject({
       ok: false,
       error: { code: "adjustment_before_opening" },
     });
     expect(await prisma.balanceAdjustment.count()).toBe(0);
-    expect((await adjustRealBalance(prisma, "a2", { targetCents: 90_000, date: "2026-11-01" })).ok).toBe(true);
+    expect((await adjustRealBalance(prisma, "a2", { targetCents: 90_000, date: "2026-11-01" }, "2026-12-31")).ok).toBe(true);
   });
 
   it("turns a stated real balance into a dated adjustment", async () => {
     await open(100_000);
-    const result = await adjustRealBalance(prisma, "a1", { targetCents: 90_000, date: "2026-11-02" });
+    const result = await adjustRealBalance(prisma, "a1", { targetCents: 90_000, date: "2026-11-02" }, "2026-12-31");
 
     expect(result.ok && result.value.value).toEqual({ deltaCents: -10_000 });
     expect((await balances()).realCents).toBe(90_000);
-    expect(await adjustRealBalance(prisma, "a2", { targetCents: 90_000, date: "2026-11-02" })).toMatchObject({
+    expect(await adjustRealBalance(prisma, "a2", { targetCents: 90_000, date: "2026-11-02" }, "2026-12-31")).toMatchObject({
       ok: false,
       error: { code: "no_adjustment_needed" },
     });

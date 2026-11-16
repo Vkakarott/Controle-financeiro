@@ -3,6 +3,7 @@ import { isIsoDate, type IsoDate } from "@/domain/date";
 import { isValidInvoiceStartDay, MIN_INVOICE_START_DAY } from "@/domain/invoice-period";
 import { isCents, type Cents } from "@/domain/money";
 import { fail, ok, type Result } from "@/domain/result";
+import { checkNotFuture } from "@/domain/validation";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { runCommand, type CommandReceipt, type Tx } from "@/server/commands/run-command";
 import { fromIso, toIso } from "@/server/mappers";
@@ -53,10 +54,17 @@ function balanceOn(opening: Opening, state: MoneyState, date: IsoDate): Cents {
 // "On that day my bank showed R$ X": records the difference against the balance on that same day,
 // as a dated adjustment instead of rewriting history.
 // A date before the opening balance would be silently ignored by the balance, so it is refused.
-export function adjustRealBalance(db: PrismaClient, key: string, input: { targetCents: Cents; date: IsoDate; reason?: string }): Receipt<{ deltaCents: Cents }> {
+export function adjustRealBalance(
+  db: PrismaClient,
+  key: string,
+  input: { targetCents: Cents; date: IsoDate; reason?: string },
+  today: IsoDate,
+): Receipt<{ deltaCents: Cents }> {
   return runCommand(db, { key, command: "adjustRealBalance", params: input }, async (tx) => {
     if (!isCents(input.targetCents)) return fail("invalid_amount", "Saldo inválido.");
     if (!isIsoDate(input.date)) return fail("invalid_date", "Data inválida.");
+    const future = checkNotFuture(input.date, today, "future_adjustment_date", "A data do ajuste");
+    if (future) return fail(future.code, future.message);
     const state = await loadMoneyState(tx);
     const { opening } = state;
     if (!opening) return openingRequired();

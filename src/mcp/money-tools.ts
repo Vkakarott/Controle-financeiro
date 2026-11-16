@@ -88,7 +88,7 @@ function registerAdjust(server: McpServer, { db, today }: McpDeps): void {
     runOperation(db, "adjust_real_balance", args, async (key) => {
       const target = parseAmount(args.realBalance, "realBalance");
       if (!target.ok) return refusal(target);
-      const receipt = await adjustRealBalance(db, key, { targetCents: target.value, date: args.date ?? today(), reason: args.reason });
+      const receipt = await adjustRealBalance(db, key, { targetCents: target.value, date: args.date ?? today(), reason: args.reason }, today());
       return answer(receipt, (r) => `Saldo ajustado para ${formatBRL(target.value)} (diferença de ${formatBRL(r.deltaCents)}).`);
     }),
   );
