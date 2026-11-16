@@ -48,6 +48,11 @@ describe("entry tools", () => {
     expect((await call("get_summary")).data).toMatchObject({ balances: { real: "R$ 880,00" } });
   });
 
+  it("refuses a payment dated in the future", async () => {
+    await call("create_expense", { name: "Gás", amount: "80", dueDate: "2026-11-20" });
+    expect(await call("pay_expense", { expense: { name: "gas" }, paidAt: "2026-11-16" })).toMatchObject({ isError: true, data: { code: "future_paid_at" } });
+  });
+
   it("answers an ambiguous name with candidates and writes nothing", async () => {
     await call("create_expense", { name: "Internet", amount: "100", dueDate: "2026-11-10" });
     await call("create_expense", { name: "Internet", amount: "100", dueDate: "2026-12-10" });

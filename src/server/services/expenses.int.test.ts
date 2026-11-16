@@ -112,7 +112,7 @@ describe("updateExpense", () => {
 
   it("refuses to change a paid expense", async () => {
     const id = await create("c1");
-    await payExpense(prisma, "p1", { expenseId: id, paidAt: "2026-11-10" });
+    await payExpense(prisma, "p1", { expenseId: id, paidAt: "2026-11-10" }, "2026-12-31");
     expect(await updateExpense(prisma, "u1", id, { name: "x" })).toMatchObject({ ok: false, error: { code: "expense_paid" } });
   });
 });
@@ -131,7 +131,7 @@ describe("deleteExpense", () => {
 
   it("refuses to delete a paid expense", async () => {
     const id = await create("c1");
-    await payExpense(prisma, "p1", { expenseId: id, paidAt: "2026-11-10" });
+    await payExpense(prisma, "p1", { expenseId: id, paidAt: "2026-11-10" }, "2026-12-31");
     expect(await deleteExpense(prisma, "d1", id)).toMatchObject({ ok: false, error: { code: "expense_paid" } });
   });
 });
@@ -141,7 +141,7 @@ describe("payExpense", () => {
     const id = await create("c1");
     await prisma.reservation.create({ data: { expenseId: id, amountCents: 50_000 } });
 
-    const result = await payExpense(prisma, "p1", { expenseId: id, paidAt: "2026-11-09", paidCents: 149_000 });
+    const result = await payExpense(prisma, "p1", { expenseId: id, paidAt: "2026-11-09", paidCents: 149_000 }, "2026-12-31");
 
     expect(result.ok && result.value.value).toEqual({ id, paidCents: 149_000 });
     const row = await prisma.expense.findUniqueOrThrow({ where: { id } });
@@ -152,8 +152,8 @@ describe("payExpense", () => {
 
   it("answers the same way when the same key is retried", async () => {
     const id = await create("c1");
-    await payExpense(prisma, "p1", { expenseId: id, paidAt: "2026-11-09" });
-    const retry = await payExpense(prisma, "p1", { expenseId: id, paidAt: "2026-11-09" });
+    await payExpense(prisma, "p1", { expenseId: id, paidAt: "2026-11-09" }, "2026-12-31");
+    const retry = await payExpense(prisma, "p1", { expenseId: id, paidAt: "2026-11-09" }, "2026-12-31");
 
     expect(retry.ok && retry.value.replayed).toBe(true);
     expect(await prisma.ledgerEvent.count({ where: { type: "expense.paid" } })).toBe(1);
@@ -161,19 +161,28 @@ describe("payExpense", () => {
 
   it("rejects a second payment with a new key", async () => {
     const id = await create("c1");
-    await payExpense(prisma, "p1", { expenseId: id, paidAt: "2026-11-09" });
-    expect(await payExpense(prisma, "p2", { expenseId: id, paidAt: "2026-11-09" })).toMatchObject({
+    await payExpense(prisma, "p1", { expenseId: id, paidAt: "2026-11-09" }, "2026-12-31");
+    expect(await payExpense(prisma, "p2", { expenseId: id, paidAt: "2026-11-09" }, "2026-12-31")).toMatchObject({
       ok: false,
       error: { code: "already_paid" },
     });
   });
 
+  it("refuses a payment dated after today and leaves the balance untouched", async () => {
+    const id = await create("c1");
+    const result = await payExpense(prisma, "p1", { expenseId: id, paidAt: "2026-11-16" }, "2026-11-15");
+
+    expect(result).toMatchObject({ ok: false, error: { code: "future_paid_at" } });
+    expect((await prisma.expense.findUniqueOrThrow({ where: { id } })).status).toBe("pending");
+    expect((await payExpense(prisma, "p2", { expenseId: id, paidAt: "2026-11-15" }, "2026-11-15")).ok).toBe(true);
+  });
+
   it("blocks payment before the release date unless forced", async () => {
     const id = await create("c1", { availableFrom: "2026-11-05" });
-    expect(await payExpense(prisma, "p1", { expenseId: id, paidAt: "2026-11-01" })).toMatchObject({
+    expect(await payExpense(prisma, "p1", { expenseId: id, paidAt: "2026-11-01" }, "2026-12-31")).toMatchObject({
       ok: false,
       error: { code: "not_yet_available" },
     });
-    expect((await payExpense(prisma, "p2", { expenseId: id, paidAt: "2026-11-01", force: true })).ok).toBe(true);
+    expect((await payExpense(prisma, "p2", { expenseId: id, paidAt: "2026-11-01", force: true }, "2026-12-31")).ok).toBe(true);
   });
 });

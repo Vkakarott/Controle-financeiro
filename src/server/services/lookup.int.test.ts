@@ -45,7 +45,7 @@ describe("resolveExpense", () => {
       { id: december, label: "Internet — R$ 100,00 — vence 10/12/2026" },
     ]);
 
-    await payExpense(prisma, "p1", { expenseId: november, paidAt: "2026-11-10" });
+    await payExpense(prisma, "p1", { expenseId: november, paidAt: "2026-11-10" }, "2026-12-31");
     expect(await resolveExpense(prisma, { name: "internet" }, { pendingOnly: true })).toMatchObject({ ok: true, value: { id: december } });
     const invoiceId = (await prisma.expense.findUniqueOrThrow({ where: { id: november } })).invoiceId;
     expect(await resolveExpense(prisma, { name: "internet" }, { invoiceId })).toMatchObject({ ok: true, value: { id: november } });

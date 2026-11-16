@@ -104,14 +104,16 @@ async function releaseReservations(tx: Tx, expenseId: string): Promise<void> {
 
 // Paying consumes the reservations of the expense. It never checks the account balance: the real
 // balance may legitimately go below zero, and refusing a payment that already happened helps nobody.
-export function payExpense(db: PrismaClient, key: string, input: PayExpenseInput): Receipt<{ id: string; paidCents: Cents }> {
+// `today` is not part of the input: it is not what the owner asked for, and keeping it out of the
+// idempotency hash lets a retry on another day still be recognized as the same request.
+export function payExpense(db: PrismaClient, key: string, input: PayExpenseInput, today: IsoDate): Receipt<{ id: string; paidCents: Cents }> {
   return runCommand(db, { key, command: "payExpense", params: input }, async (tx) => {
     const found = await loadExpense(tx, input.expenseId);
     if (!found.ok) return found;
 
     const expense = toDomainExpense(found.value);
     const paidCents = input.paidCents ?? expense.amountCents;
-    const valid = validatePayment(expense, paidCents, input.paidAt);
+    const valid = validatePayment(expense, paidCents, input.paidAt, today);
     if (!valid.ok) return valid;
     const payable = input.force ? ok(true as const) : checkPayableToday(expense, input.paidAt);
     if (!payable.ok) return payable;

@@ -53,7 +53,7 @@ describe("updateIncome", () => {
 
   it("refuses to change a received income", async () => {
     const id = await create("c1");
-    await receiveIncome(prisma, "r1", { incomeId: id, receivedAt: "2026-11-05" });
+    await receiveIncome(prisma, "r1", { incomeId: id, receivedAt: "2026-11-05" }, "2026-12-31");
     expect(await updateIncome(prisma, "u1", id, { name: "x" })).toMatchObject({ ok: false, error: { code: "income_received" } });
   });
 });
@@ -66,15 +66,21 @@ describe("deleteIncome", () => {
     expect(await deleteIncome(prisma, "d2", id)).toMatchObject({ ok: false, error: { code: "income_not_found" } });
 
     const received = await create("c2");
-    await receiveIncome(prisma, "r1", { incomeId: received, receivedAt: "2026-11-05" });
+    await receiveIncome(prisma, "r1", { incomeId: received, receivedAt: "2026-11-05" }, "2026-12-31");
     expect(await deleteIncome(prisma, "d3", received)).toMatchObject({ ok: false, error: { code: "income_received" } });
   });
 });
 
 describe("receiveIncome", () => {
+  it("refuses a receipt dated after today", async () => {
+    const id = await create("c1");
+    expect(await receiveIncome(prisma, "r1", { incomeId: id, receivedAt: "2026-11-16" }, "2026-11-15")).toMatchObject({ ok: false, error: { code: "future_received_at" } });
+    expect((await prisma.income.findUniqueOrThrow({ where: { id } })).status).toBe("receivable");
+  });
+
   it("marks the income as received with the amount and date", async () => {
     const id = await create("c1");
-    const result = await receiveIncome(prisma, "r1", { incomeId: id, receivedAt: "2026-11-06", receivedCents: 480_000 });
+    const result = await receiveIncome(prisma, "r1", { incomeId: id, receivedAt: "2026-11-06", receivedCents: 480_000 }, "2026-12-31");
 
     expect(result.ok && result.value.value).toEqual({ id, receivedCents: 480_000 });
     const row = await prisma.income.findUniqueOrThrow({ where: { id } });
@@ -84,11 +90,11 @@ describe("receiveIncome", () => {
 
   it("answers the same way when the key repeats, and rejects a second receipt with a new key", async () => {
     const id = await create("c1");
-    await receiveIncome(prisma, "r1", { incomeId: id, receivedAt: "2026-11-06" });
+    await receiveIncome(prisma, "r1", { incomeId: id, receivedAt: "2026-11-06" }, "2026-12-31");
 
-    const retry = await receiveIncome(prisma, "r1", { incomeId: id, receivedAt: "2026-11-06" });
+    const retry = await receiveIncome(prisma, "r1", { incomeId: id, receivedAt: "2026-11-06" }, "2026-12-31");
     expect(retry.ok && retry.value.replayed).toBe(true);
-    expect(await receiveIncome(prisma, "r2", { incomeId: id, receivedAt: "2026-11-06" })).toMatchObject({
+    expect(await receiveIncome(prisma, "r2", { incomeId: id, receivedAt: "2026-11-06" }, "2026-12-31")).toMatchObject({
       ok: false,
       error: { code: "already_received" },
     });

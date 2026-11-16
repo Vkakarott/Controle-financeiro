@@ -79,14 +79,14 @@ export function deleteIncome(db: PrismaClient, key: string, id: string): Receipt
   });
 }
 
-export function receiveIncome(db: PrismaClient, key: string, input: ReceiveIncomeInput): Receipt<{ id: string; receivedCents: Cents }> {
+export function receiveIncome(db: PrismaClient, key: string, input: ReceiveIncomeInput, today: IsoDate): Receipt<{ id: string; receivedCents: Cents }> {
   return runCommand(db, { key, command: "receiveIncome", params: input }, async (tx) => {
     const found = await loadIncome(tx, input.incomeId);
     if (!found.ok) return found;
 
     const income = toDomainIncome(found.value);
     const receivedCents = input.receivedCents ?? income.amountCents;
-    const valid = validateReceipt(income, receivedCents, input.receivedAt);
+    const valid = validateReceipt(income, receivedCents, input.receivedAt, today);
     if (!valid.ok) return valid;
 
     await tx.income.update({

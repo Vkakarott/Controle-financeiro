@@ -130,7 +130,7 @@ describe("reservations", () => {
     const id = await expense("e1", 60_000);
     await reserveForExpense(prisma, "r1", { expenseId: id, amountCents: 60_000 });
 
-    await payExpense(prisma, "p1", { expenseId: id, paidAt: "2026-11-05" });
+    await payExpense(prisma, "p1", { expenseId: id, paidAt: "2026-11-05" }, "2026-12-31");
 
     expect(await balances()).toEqual({ realCents: 40_000, reservedCents: 0, freeCents: 40_000 });
   });
@@ -139,7 +139,7 @@ describe("reservations", () => {
     await open(0);
     const income = await createIncome(prisma, "i1", { name: "Salário", amountCents: 80_000, expectedDate: "2026-11-05" });
     if (!income.ok) throw new Error("setup");
-    await receiveIncome(prisma, "rc1", { incomeId: income.value.value.id, receivedAt: "2026-11-05" });
+    await receiveIncome(prisma, "rc1", { incomeId: income.value.value.id, receivedAt: "2026-11-05" }, "2026-12-31");
     const id = await expense("e1", 60_000);
 
     expect((await reserveForExpense(prisma, "r1", { expenseId: id, amountCents: 60_000 })).ok).toBe(true);

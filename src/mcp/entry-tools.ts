@@ -89,7 +89,7 @@ function registerPayExpense(server: McpServer, { db, today }: McpDeps): void {
       const expense = await resolveExpense(db, args.expense, { pendingOnly: true, invoiceId: args.invoiceId });
       if (!expense.ok) return refusal(expense);
       const paidAt = args.paidAt ?? today();
-      const receipt = await payExpense(db, key, { expenseId: expense.value.id, paidAt, paidCents: paid.value, force: args.force });
+      const receipt = await payExpense(db, key, { expenseId: expense.value.id, paidAt, paidCents: paid.value, force: args.force }, today());
       return answer(receipt, (r) => `Pagamento de "${expense.value.name}" registrado: ${formatBRL(r.paidCents)} em ${formatBrDate(paidAt)}.`);
     }),
   );
@@ -111,7 +111,7 @@ function registerReceiveIncome(server: McpServer, { db, today }: McpDeps): void 
       const income = await resolveIncome(db, args.income, { pendingOnly: true, invoiceId: args.invoiceId });
       if (!income.ok) return refusal(income);
       const receivedAt = args.receivedAt ?? today();
-      const receipt = await receiveIncome(db, key, { incomeId: income.value.id, receivedAt, receivedCents: received.value });
+      const receipt = await receiveIncome(db, key, { incomeId: income.value.id, receivedAt, receivedCents: received.value }, today());
       return answer(receipt, (r) => `Recebimento de "${income.value.name}" registrado: ${formatBRL(r.receivedCents)} em ${formatBrDate(receivedAt)}.`);
     }),
   );

@@ -89,24 +89,31 @@ describe("validateIncomeInput", () => {
 });
 
 describe("validatePayment and validateReceipt", () => {
+  it("refuse a payment or receipt dated after today, and accept today", () => {
+    expect(errorCode(validatePayment(expense, 10000, "2026-11-16", "2026-11-15"))).toBe("future_paid_at");
+    expect(validatePayment(expense, 10000, "2026-11-15", "2026-11-15").ok).toBe(true);
+    expect(errorCode(validateReceipt(income, 100000, "2026-11-16", "2026-11-15"))).toBe("future_received_at");
+    expect(validateReceipt(income, 100000, "2026-11-15", "2026-11-15").ok).toBe(true);
+  });
+
   it("accepts paying a pending expense", () => {
-    expect(validatePayment(expense, 10000, "2026-11-08").ok).toBe(true);
+    expect(validatePayment(expense, 10000, "2026-11-08", "2026-11-30").ok).toBe(true);
   });
 
   it("flags an already paid expense so the service can answer idempotently", () => {
     const paid = { ...expense, status: "paid" as const };
-    expect(errorCode(validatePayment(paid, 10000, "2026-11-08"))).toBe("already_paid");
+    expect(errorCode(validatePayment(paid, 10000, "2026-11-08", "2026-11-30"))).toBe("already_paid");
   });
 
   it("rejects non-positive payments and bad dates", () => {
-    expect(errorCode(validatePayment(expense, 0, "2026-11-08"))).toBe("invalid_paid_amount");
-    expect(errorCode(validatePayment(expense, 100, "2026-13-08"))).toBe("invalid_paid_at");
+    expect(errorCode(validatePayment(expense, 0, "2026-11-08", "2026-11-30"))).toBe("invalid_paid_amount");
+    expect(errorCode(validatePayment(expense, 100, "2026-13-08", "2026-11-30"))).toBe("invalid_paid_at");
   });
 
   it("validates receipts the same way", () => {
-    expect(validateReceipt(income, 100000, "2026-11-05").ok).toBe(true);
-    expect(errorCode(validateReceipt({ ...income, status: "received" }, 1, "2026-11-05"))).toBe("already_received");
-    expect(errorCode(validateReceipt(income, -1, "2026-11-05"))).toBe("invalid_received_amount");
+    expect(validateReceipt(income, 100000, "2026-11-05", "2026-11-30").ok).toBe(true);
+    expect(errorCode(validateReceipt({ ...income, status: "received" }, 1, "2026-11-05", "2026-11-30"))).toBe("already_received");
+    expect(errorCode(validateReceipt(income, -1, "2026-11-05", "2026-11-30"))).toBe("invalid_received_amount");
   });
 });
 

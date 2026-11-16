@@ -22,14 +22,14 @@ async function expense(key: string, name: string, amountCents: number, dueDate: 
   const created = await createExpense(prisma, key, { name, amountCents, dueDate });
   if (!created.ok) throw new Error(created.error.message);
   const { id } = created.value.value;
-  if (paidAt) await payExpense(prisma, `pay-${key}`, { expenseId: id, paidAt });
+  if (paidAt) await payExpense(prisma, `pay-${key}`, { expenseId: id, paidAt }, "2026-12-31");
   return id;
 }
 
 async function income(key: string, name: string, amountCents: number, expectedDate: string, receivedAt?: string): Promise<void> {
   const created = await createIncome(prisma, key, { name, amountCents, expectedDate });
   if (!created.ok) throw new Error(created.error.message);
-  if (receivedAt) await receiveIncome(prisma, `rec-${key}`, { incomeId: created.value.value.id, receivedAt });
+  if (receivedAt) await receiveIncome(prisma, `rec-${key}`, { incomeId: created.value.value.id, receivedAt }, "2026-12-31");
 }
 
 // September is settled, October is closed (one unpaid bill) and November is open.

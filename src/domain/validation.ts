@@ -82,20 +82,27 @@ export function validateIncomeInput(input: IncomeInput): Result<Required<IncomeI
   return ok({ ...input, name: input.name.trim(), categoryId: input.categoryId ?? null });
 }
 
-export function validatePayment(expense: Expense, paidCents: Cents, paidAt: IsoDate): Result<true> {
+// Money that has not moved yet cannot be recorded as moved: the real balance counts it at once.
+export function checkNotFuture(date: IsoDate, today: IsoDate, code: string, label: string): Check {
+  return isIsoDate(date) && date > today ? error(code, `${label} não pode ser no futuro.`) : null;
+}
+
+export function validatePayment(expense: Expense, paidCents: Cents, paidAt: IsoDate, today: IsoDate): Result<true> {
   const problem = firstError([
     expense.status === "paid" ? error("already_paid", "Esta despesa já está paga.") : null,
     checkPositiveCents(paidCents, "invalid_paid_amount"),
     checkDate(paidAt, "invalid_paid_at", "Data do pagamento"),
+    checkNotFuture(paidAt, today, "future_paid_at", "A data do pagamento"),
   ]);
   return problem ? fail(problem.code, problem.message) : ok(true);
 }
 
-export function validateReceipt(income: Income, receivedCents: Cents, receivedAt: IsoDate): Result<true> {
+export function validateReceipt(income: Income, receivedCents: Cents, receivedAt: IsoDate, today: IsoDate): Result<true> {
   const problem = firstError([
     income.status === "received" ? error("already_received", "Esta entrada já foi recebida.") : null,
     checkPositiveCents(receivedCents, "invalid_received_amount"),
     checkDate(receivedAt, "invalid_received_at", "Data do recebimento"),
+    checkNotFuture(receivedAt, today, "future_received_at", "A data do recebimento"),
   ]);
   return problem ? fail(problem.code, problem.message) : ok(true);
 }

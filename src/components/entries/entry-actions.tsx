@@ -39,7 +39,7 @@ function PayForm({ expense, today }: { expense: Expense; today: IsoDate }) {
       <input type="hidden" name="id" value={expense.id} />
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Data do pagamento">
-          <DateInput name="paidAt" defaultValue={today} required />
+          <DateInput name="paidAt" defaultValue={today} max={today} required />
         </Field>
         <Field label="Valor pago (R$)" hint={`Vazio = ${formatMoney(expense.amountCents)}`}>
           <MoneyInput name="paidAmount" />
@@ -87,7 +87,7 @@ export function IncomeActions({ income, today, categories, invoices }: EntryCont
           <input type="hidden" name="id" value={income.id} />
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Data do recebimento">
-              <DateInput name="receivedAt" defaultValue={today} required />
+              <DateInput name="receivedAt" defaultValue={today} max={today} required />
             </Field>
             <Field label="Valor recebido (R$)" hint={`Vazio = ${formatMoney(income.amountCents)}`}>
               <MoneyInput name="receivedAmount" />
