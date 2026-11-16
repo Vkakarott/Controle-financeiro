@@ -22,6 +22,14 @@ export function centsToInput(cents: Cents): string {
   return `${sign}${Math.trunc(absolute / 100)},${String(absolute % 100).padStart(2, "0")}`;
 }
 
+const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+
+// An invoice is named after the month in which it starts: "novembro/2026".
+export function invoiceName(periodStart: IsoDate): string {
+  const [year, month] = periodStart.split("-");
+  return `${MONTHS[Number(month) - 1]}/${year}`;
+}
+
 export const INVOICE_STATUS_LABEL: Record<InvoiceStatus, string> = {
   upcoming: "Futura",
   open: "Aberta",

@@ -4,7 +4,10 @@ import type { ReactNode } from "react";
 import { auth, signOut } from "@/auth";
 import { ModeToggle } from "@/components/ToggleTheme";
 
-const NAV = [{ href: "/", label: "Painel" }];
+const NAV = [
+  { href: "/", label: "Painel" },
+  { href: "/faturas", label: "Faturas" },
+];
 
 async function signOutAction(): Promise<void> {
   "use server";
