@@ -47,7 +47,7 @@ function columns(valid: Required<PlanInput>) {
 // Installments are materialized by ensureInvoices: from the current invoice on, never into past
 // ones. Installments that fall in invoices already past are taken as settled outside the app.
 export function createInstallmentPlan(db: PrismaClient, key: string, input: CreatePlanInput): Receipt<{ id: string }> {
-  return runCommand(db, key, async (tx) => {
+  return runCommand(db, { key, command: "createInstallmentPlan", params: input }, async (tx) => {
     if (!isIsoDate(input.firstDueDate)) return fail("invalid_first_due_date", "Data da primeira parcela inválida.");
     const valid = validatePlanInput({ ...input, dayOfMonth: input.dayOfMonth ?? parseIsoDate(input.firstDueDate).day });
     if (!valid.ok) return valid;
@@ -71,7 +71,7 @@ async function lastCreatedInstallment(tx: Tx, planId: string): Promise<number> {
 // Changes apply to installments created from now on; existing ones keep their values.
 // The total can shrink, but never below an installment that already exists.
 export function updateInstallmentPlan(db: PrismaClient, key: string, id: string, changes: UpdatePlanInput): Receipt<{ id: string }> {
-  return runCommand(db, key, async (tx) => {
+  return runCommand(db, { key, command: "updateInstallmentPlan", params: { id, changes } }, async (tx) => {
     const found = await loadPlan(tx, id);
     if (!found.ok) return found;
 
@@ -91,7 +91,7 @@ export function updateInstallmentPlan(db: PrismaClient, key: string, id: string,
 
 // Stops future installments. Installments already created stay, like any other entry.
 export function deleteInstallmentPlan(db: PrismaClient, key: string, id: string): Receipt<{ id: string }> {
-  return runCommand(db, key, async (tx) => {
+  return runCommand(db, { key, command: "deleteInstallmentPlan", params: { id } }, async (tx) => {
     const found = await loadPlan(tx, id);
     if (!found.ok) return found;
     await tx.installmentPlan.update({ where: { id }, data: { deletedAt: new Date() } });

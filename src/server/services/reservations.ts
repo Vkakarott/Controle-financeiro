@@ -11,7 +11,7 @@ type Receipt<T> = Promise<Result<CommandReceipt<T>>>;
 // Reserving takes money out of the free balance until it is released or the expense is paid.
 // Reserving more than the free balance, or more than the expense still needs, is rejected.
 export function reserveForExpense(db: PrismaClient, key: string, input: { expenseId: string; amountCents: Cents }): Receipt<{ id: string }> {
-  return runCommand(db, key, async (tx) => {
+  return runCommand(db, { key, command: "reserveForExpense", params: input }, async (tx) => {
     const row = await tx.expense.findFirst({ where: { id: input.expenseId, deletedAt: null } });
     if (!row) return fail("expense_not_found", "Despesa não encontrada.");
 
@@ -27,7 +27,7 @@ export function reserveForExpense(db: PrismaClient, key: string, input: { expens
 }
 
 export function releaseReservation(db: PrismaClient, key: string, reservationId: string): Receipt<{ id: string }> {
-  return runCommand(db, key, async (tx) => {
+  return runCommand(db, { key, command: "releaseReservation", params: { reservationId } }, async (tx) => {
     const row = await tx.reservation.findUnique({ where: { id: reservationId } });
     if (!row) return fail("reservation_not_found", "Reserva não encontrada.");
     if (row.status === "released") return fail("already_released", "Esta reserva já foi liberada.");

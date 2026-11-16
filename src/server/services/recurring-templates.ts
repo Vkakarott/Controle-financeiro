@@ -23,7 +23,7 @@ function columns(valid: Required<TemplateInput>) {
 
 // Entries are materialized by ensureInvoices: from the current invoice on, never into past ones.
 export function createRecurringTemplate(db: PrismaClient, key: string, input: TemplateInput): Receipt<{ id: string }> {
-  return runCommand(db, key, async (tx) => {
+  return runCommand(db, { key, command: "createRecurringTemplate", params: input }, async (tx) => {
     const valid = validateTemplateInput(input);
     if (!valid.ok) return valid;
     const category = await checkCategory(tx, valid.value.categoryId);
@@ -37,7 +37,7 @@ export function createRecurringTemplate(db: PrismaClient, key: string, input: Te
 // Changes apply to entries materialized from now on. Entries already created (even pending ones)
 // keep their values; they are edited one by one like any other entry.
 export function updateRecurringTemplate(db: PrismaClient, key: string, id: string, changes: UpdateTemplateInput): Receipt<{ id: string }> {
-  return runCommand(db, key, async (tx) => {
+  return runCommand(db, { key, command: "updateRecurringTemplate", params: { id, changes } }, async (tx) => {
     const found = await loadTemplate(tx, id);
     if (!found.ok) return found;
 
@@ -54,7 +54,7 @@ export function updateRecurringTemplate(db: PrismaClient, key: string, id: strin
 
 // Stops future materialization. Entries already created stay, so history and pending bills are kept.
 export function deleteRecurringTemplate(db: PrismaClient, key: string, id: string): Receipt<{ id: string }> {
-  return runCommand(db, key, async (tx) => {
+  return runCommand(db, { key, command: "deleteRecurringTemplate", params: { id } }, async (tx) => {
     const found = await loadTemplate(tx, id);
     if (!found.ok) return found;
     await tx.recurringTemplate.update({ where: { id }, data: { deletedAt: new Date() } });

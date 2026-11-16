@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { fail, ok, type Result } from "@/domain/result";
 
@@ -27,43 +27,74 @@ class Rejected extends Error {
   }
 }
 
-async function findReplay<T>(tx: Tx, key: string): Promise<CommandReceipt<T> | null> {
-  const event = await tx.ledgerEvent.findUnique({ where: { idempotencyKey: key } });
+// What the caller asked for. The key alone is not enough: reusing a key for another command, or for
+// the same command with other parameters, is a client bug and must not be answered as a replay.
+export interface CommandRequest {
+  key: string;
+  command: string;
+  params: unknown;
+}
+
+interface StoredRequest {
+  command: string;
+  paramsHash: string;
+}
+
+// JSON with sorted keys and without undefined fields, so equal parameters always hash the same.
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+export function describeRequest(command: string, params: unknown): StoredRequest {
+  return { command, paramsHash: createHash("sha256").update(canonical(params)).digest("hex") };
+}
+
+async function findReplay<T>(tx: Tx, request: StoredRequest & { key: string }): Promise<CommandReceipt<T> | null> {
+  const event = await tx.ledgerEvent.findUnique({ where: { idempotencyKey: request.key } });
   if (!event) return null;
-  const stored = event.payload as { result: T };
+  const stored = event.payload as unknown as { result: T; request?: StoredRequest };
+  if (stored.request?.command !== request.command || stored.request.paramsHash !== request.paramsHash) {
+    throw new Rejected("idempotency_key_reused", "Esta chave de operação já foi usada para outro pedido.");
+  }
   return { value: stored.result, replayed: true };
 }
 
 async function execute<T>(
   tx: Tx,
-  key: string,
+  { key, command, params }: CommandRequest,
   fn: (tx: Tx) => Promise<Result<CommandOutcome<T>>>,
 ): Promise<CommandReceipt<T>> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(${COMMAND_LOCK_ID})`;
 
-  const replay = await findReplay<T>(tx, key);
+  const request = describeRequest(command, params);
+  const replay = await findReplay<T>(tx, { key, ...request });
   if (replay) return replay;
 
   const outcome = await fn(tx);
   if (!outcome.ok) throw new Rejected(outcome.error.code, outcome.error.message);
 
   const { type, payload, result } = outcome.value;
-  await tx.ledgerEvent.create({
-    data: { idempotencyKey: key, type, payload: { data: payload, result: result as Prisma.InputJsonValue } },
-  });
+  const stored = { data: payload, result: result as Prisma.InputJsonValue, request: { ...request } };
+  await tx.ledgerEvent.create({ data: { idempotencyKey: key, type, payload: stored } });
   return { value: result, replayed: false };
 }
 
 // Runs a command and records its ledger event in the same transaction: either both happen or neither.
 // A domain failure (Result with ok: false) rolls everything back and is returned, not thrown.
-// Running the same key again changes nothing and returns the stored result.
+// Running the same request again changes nothing and returns the stored result; the same key with a
+// different command or parameters is refused with "idempotency_key_reused".
 export async function runCommand<T>(
   db: PrismaClient,
-  key: string,
+  request: CommandRequest,
   fn: (tx: Tx) => Promise<Result<CommandOutcome<T>>>,
 ): Promise<Result<CommandReceipt<T>>> {
   try {
-    return ok(await db.$transaction((tx) => execute(tx, key, fn)));
+    return ok(await db.$transaction((tx) => execute(tx, request, fn)));
   } catch (error) {
     if (error instanceof Rejected) return fail(error.code, error.message);
     throw error;

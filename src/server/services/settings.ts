@@ -19,7 +19,7 @@ export async function getInvoiceStartDay(tx: Tx): Promise<number> {
 
 // Only invoices created from now on use the new day; existing ones keep their periods.
 export function setInvoiceStartDay(db: PrismaClient, key: string, day: number): Receipt<{ day: number }> {
-  return runCommand(db, key, async (tx) => {
+  return runCommand(db, { key, command: "setInvoiceStartDay", params: { day } }, async (tx) => {
     if (!isValidInvoiceStartDay(day)) return fail("invalid_start_day", "O dia de início da fatura deve ser de 1 a 28.");
     await tx.settings.upsert({ where: { id: SETTINGS_ID }, update: { invoiceStartDay: day }, create: { invoiceStartDay: day } });
     return ok({ type: "settings.invoice_start_day_set", payload: { day }, result: { day } });
@@ -34,7 +34,7 @@ function checkOpening(balanceCents: Cents, date: IsoDate): Result<true> {
 // The real account balance on a given day, informed by the owner. It can only be set once;
 // later corrections go through adjustRealBalance so the history stays explainable.
 export function setOpeningBalance(db: PrismaClient, key: string, input: { balanceCents: Cents; date: IsoDate }): Receipt<{ balanceCents: Cents }> {
-  return runCommand(db, key, async (tx) => {
+  return runCommand(db, { key, command: "setOpeningBalance", params: input }, async (tx) => {
     const valid = checkOpening(input.balanceCents, input.date);
     if (!valid.ok) return valid;
     const current = await tx.settings.findUnique({ where: { id: SETTINGS_ID } });
@@ -49,7 +49,7 @@ export function setOpeningBalance(db: PrismaClient, key: string, input: { balanc
 // "My real balance is R$ X": records the difference as a dated adjustment instead of rewriting history.
 // A date before the opening balance would be silently ignored by the balance, so it is refused.
 export function adjustRealBalance(db: PrismaClient, key: string, input: { targetCents: Cents; date: IsoDate; reason?: string }): Receipt<{ deltaCents: Cents }> {
-  return runCommand(db, key, async (tx) => {
+  return runCommand(db, { key, command: "adjustRealBalance", params: input }, async (tx) => {
     if (!isCents(input.targetCents)) return fail("invalid_amount", "Saldo inválido.");
     if (!isIsoDate(input.date)) return fail("invalid_date", "Data inválida.");
     const state = await loadMoneyState(tx);

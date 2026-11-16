@@ -23,7 +23,7 @@ async function category(key: string, name: string): Promise<string> {
 describe("createCategory", () => {
   it("creates a trimmed category, logs the event and is idempotent", async () => {
     const id = await category("c1", "  Casa ");
-    expect(await category("c1", "Casa")).toBe(id);
+    expect(await category("c1", "  Casa ")).toBe(id);
     expect(await prisma.category.findUniqueOrThrow({ where: { id } })).toMatchObject({ name: "Casa", deletedAt: null });
     expect((await prisma.ledgerEvent.findMany()).map((e) => e.type)).toEqual(["category.created"]);
   });

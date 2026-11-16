@@ -26,7 +26,7 @@ async function loadIncome(tx: Tx, id: string) {
 }
 
 export function createIncome(db: PrismaClient, key: string, input: CreateIncomeInput): Receipt<{ id: string }> {
-  return runCommand(db, key, async (tx) => {
+  return runCommand(db, { key, command: "createIncome", params: input }, async (tx) => {
     const valid = validateIncomeInput({ ...input, invoiceId: input.invoiceId ?? "pending" });
     if (!valid.ok) return valid;
     const invoice = await resolveInvoiceId(tx, input.invoiceId, valid.value.expectedDate);
@@ -44,7 +44,7 @@ export function createIncome(db: PrismaClient, key: string, input: CreateIncomeI
 
 // Changing the expected date does not move the income to another invoice; pass `invoiceId` to do that.
 export function updateIncome(db: PrismaClient, key: string, id: string, changes: UpdateIncomeInput): Receipt<{ id: string }> {
-  return runCommand(db, key, async (tx) => {
+  return runCommand(db, { key, command: "updateIncome", params: { id, changes } }, async (tx) => {
     const found = await loadIncome(tx, id);
     if (!found.ok) return found;
     if (found.value.status === "received") return fail("income_received", "Entrada já recebida não pode ser alterada.");
@@ -69,7 +69,7 @@ export function updateIncome(db: PrismaClient, key: string, id: string, changes:
 }
 
 export function deleteIncome(db: PrismaClient, key: string, id: string): Receipt<{ id: string }> {
-  return runCommand(db, key, async (tx) => {
+  return runCommand(db, { key, command: "deleteIncome", params: { id } }, async (tx) => {
     const found = await loadIncome(tx, id);
     if (!found.ok) return found;
     if (found.value.status === "received") return fail("income_received", "Entrada já recebida não pode ser excluída.");
@@ -80,7 +80,7 @@ export function deleteIncome(db: PrismaClient, key: string, id: string): Receipt
 }
 
 export function receiveIncome(db: PrismaClient, key: string, input: ReceiveIncomeInput): Receipt<{ id: string; receivedCents: Cents }> {
-  return runCommand(db, key, async (tx) => {
+  return runCommand(db, { key, command: "receiveIncome", params: input }, async (tx) => {
     const found = await loadIncome(tx, input.incomeId);
     if (!found.ok) return found;
 

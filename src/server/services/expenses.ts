@@ -28,7 +28,7 @@ async function loadExpense(tx: Tx, id: string) {
 }
 
 export function createExpense(db: PrismaClient, key: string, input: CreateExpenseInput): Receipt<{ id: string }> {
-  return runCommand(db, key, async (tx) => {
+  return runCommand(db, { key, command: "createExpense", params: input }, async (tx) => {
     const valid = validateExpenseInput({ ...input, invoiceId: input.invoiceId ?? "pending" });
     if (!valid.ok) return valid;
     const invoice = await resolveInvoiceId(tx, input.invoiceId, valid.value.dueDate);
@@ -67,7 +67,7 @@ async function revalidate(tx: Tx, row: ExpenseRow, changes: UpdateExpenseInput) 
 
 // Changing the due date does not move the expense to another invoice; pass `invoiceId` to do that.
 export function updateExpense(db: PrismaClient, key: string, id: string, changes: UpdateExpenseInput): Receipt<{ id: string }> {
-  return runCommand(db, key, async (tx) => {
+  return runCommand(db, { key, command: "updateExpense", params: { id, changes } }, async (tx) => {
     const found = await loadExpense(tx, id);
     if (!found.ok) return found;
     if (found.value.status === "paid") return fail("expense_paid", "Despesa já paga não pode ser alterada.");
@@ -84,7 +84,7 @@ export function updateExpense(db: PrismaClient, key: string, id: string, changes
 }
 
 export function deleteExpense(db: PrismaClient, key: string, id: string): Receipt<{ id: string }> {
-  return runCommand(db, key, async (tx) => {
+  return runCommand(db, { key, command: "deleteExpense", params: { id } }, async (tx) => {
     const found = await loadExpense(tx, id);
     if (!found.ok) return found;
     if (found.value.status === "paid") return fail("expense_paid", "Despesa já paga não pode ser excluída.");
@@ -105,7 +105,7 @@ async function releaseReservations(tx: Tx, expenseId: string): Promise<void> {
 // Paying consumes the reservations of the expense. It never checks the account balance: the real
 // balance may legitimately go below zero, and refusing a payment that already happened helps nobody.
 export function payExpense(db: PrismaClient, key: string, input: PayExpenseInput): Receipt<{ id: string; paidCents: Cents }> {
-  return runCommand(db, key, async (tx) => {
+  return runCommand(db, { key, command: "payExpense", params: input }, async (tx) => {
     const found = await loadExpense(tx, input.expenseId);
     if (!found.ok) return found;
 
