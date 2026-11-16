@@ -139,3 +139,36 @@ describe("getDashboard", () => {
     expect((await getDashboard(prisma, TODAY, { projectionCount: 2 })).projection).toHaveLength(3);
   });
 });
+
+describe("getDashboard consistency", () => {
+  it("reads from a single snapshot: a command committed halfway through is not seen", async () => {
+    await setOpeningBalance(prisma, "open", { balanceCents: 100_000, date: "2026-11-01" });
+    await ensureInvoices(prisma, TODAY);
+    const before = await getDashboard(prisma, TODAY);
+    const writer = createTestPrisma();
+    let injected = false;
+    // Once the invoices are read, another connection commits a new recurring template, which the
+    // projection (read later) would otherwise pick up.
+    const racing = prisma.$extends({
+      query: {
+        invoice: {
+          async findMany({ args, query }) {
+            const result = await query(args);
+            if (!injected) {
+              injected = true;
+              await writer.recurringTemplate.create({ data: { kind: "expense", name: "Intrusa", amountCents: 5_000, dayOfMonth: 20 } });
+            }
+            return result;
+          },
+        },
+      },
+    }) as unknown as typeof prisma;
+
+    const during = await getDashboard(racing, TODAY);
+    await writer.$disconnect();
+
+    expect(injected).toBe(true);
+    expect(await prisma.recurringTemplate.count()).toBe(1);
+    expect(during.projection).toEqual(before.projection);
+  });
+});

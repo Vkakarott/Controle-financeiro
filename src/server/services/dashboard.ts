@@ -13,7 +13,8 @@ import { projectInvoices, type ProjectionRow } from "@/domain/projection";
 import { reservedForExpense } from "@/domain/balance";
 import { compareByDueThenPriority, upcomingDues, type UpcomingItem } from "@/domain/upcoming";
 import type { Expense, Income, Invoice } from "@/domain/types";
-import type { PrismaClient } from "@/generated/prisma/client";
+import { Prisma, type PrismaClient } from "@/generated/prisma/client";
+import type { Tx } from "@/server/commands/run-command";
 import { toDomainInvoice, toDomainPlan, toDomainTemplate } from "@/server/mappers";
 import { balancesOf, loadMoneyState, type MoneyState } from "./ledger-state";
 import { getInvoiceStartDay } from "./settings";
@@ -73,7 +74,7 @@ function detailFor(summary: InvoiceSummary, state: MoneyState): InvoiceDetail {
 }
 
 async function buildProjection(
-  db: PrismaClient,
+  db: Tx,
   state: MoneyState,
   invoices: Invoice[],
   balances: Balances | null,
@@ -101,16 +102,23 @@ async function buildProjection(
 
 // Read-only snapshot for the screens and the assistant. It does not create anything: call
 // ensureInvoices first so the current invoice and its recurring entries exist.
+// Every query runs in one REPEATABLE READ transaction, so a command that commits halfway through
+// cannot make the balances, the invoices and the projection disagree with each other.
 export async function getDashboard(db: PrismaClient, today: IsoDate, options: DashboardOptions = {}): Promise<Dashboard> {
-  const [state, invoiceRows] = await Promise.all([loadMoneyState(db), db.invoice.findMany()]);
-  const invoices = invoiceRows.map(toDomainInvoice);
+  return db.$transaction((tx) => readDashboard(tx, today, options), {
+    isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+  });
+}
+
+async function readDashboard(tx: Tx, today: IsoDate, options: DashboardOptions): Promise<Dashboard> {
+  const state = await loadMoneyState(tx);
+  const invoices = (await tx.invoice.findMany()).map(toDomainInvoice);
   const summaries = summarizeInvoices(invoices, state, today);
   const history = invoiceHistory(summaries);
   const transit = selectTransitView(summaries);
   const balances = balancesOf(state);
   const realBalances = balances.ok ? balances.value : null;
-  const selectedId = pickSelectedId(history, transit, options.invoiceId);
-  const selectedSummary = history.find((s) => s.invoiceId === selectedId);
+  const selectedSummary = history.find((s) => s.invoiceId === pickSelectedId(history, transit, options.invoiceId));
 
   return {
     today,
@@ -121,6 +129,6 @@ export async function getDashboard(db: PrismaClient, today: IsoDate, options: Da
     invoiceOptions: history.map(toOption),
     selected: selectedSummary ? detailFor(selectedSummary, state) : null,
     upcoming: upcomingDues(state.expenses, today),
-    projection: await buildProjection(db, state, invoices, realBalances, today, options.projectionCount ?? DEFAULT_PROJECTION_COUNT),
+    projection: await buildProjection(tx, state, invoices, realBalances, today, options.projectionCount ?? DEFAULT_PROJECTION_COUNT),
   };
 }
