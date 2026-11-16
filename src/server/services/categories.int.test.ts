@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createTestPrisma, resetDatabase } from "@/server/testing/db";
-import { createCategory, deleteCategory, renameCategory } from "./categories";
+import { createCategory, deleteCategory, listCategories, renameCategory } from "./categories";
 import { createExpense, updateExpense } from "./expenses";
 import { createIncome, updateIncome } from "./incomes";
 
@@ -91,5 +91,17 @@ describe("deleteCategory", () => {
       ok: false,
       error: { code: "category_not_found" },
     });
+  });
+});
+
+describe("listCategories", () => {
+  it("lists every category by name, flagging the deleted ones", async () => {
+    await category("c1", "Lazer");
+    const casa = await category("c2", "Casa");
+    await deleteCategory(prisma, "d1", casa);
+    expect(await listCategories(prisma)).toEqual([
+      { id: casa, name: "Casa", deleted: true },
+      { id: expect.any(String), name: "Lazer", deleted: false },
+    ]);
   });
 });

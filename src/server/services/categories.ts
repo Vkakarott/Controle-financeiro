@@ -70,3 +70,15 @@ export function deleteCategory(db: PrismaClient, key: string, id: string): Recei
     return ok({ type: "category.deleted", payload: { id, name: found.value.name }, result: { id } });
   });
 }
+
+export interface CategoryItem {
+  id: string;
+  name: string;
+  deleted: boolean;
+}
+
+// Deleted categories are listed too: entries that point to them still need the name.
+export async function listCategories(db: PrismaClient): Promise<CategoryItem[]> {
+  const rows = await db.category.findMany({ orderBy: { name: "asc" } });
+  return rows.map((row) => ({ id: row.id, name: row.name, deleted: row.deletedAt !== null }));
+}
