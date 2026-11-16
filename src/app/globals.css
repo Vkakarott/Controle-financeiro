@@ -118,28 +118,14 @@
 body {
   color: rgb(var(--foreground-rgb));
   background: linear-gradient(344deg, var(--background1) 0%, var(--background2) 35%, var(--background3) 100%);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  height: 100vh;
-  width: 100vw;
-  min-width: 1000px;
+  background-attachment: fixed;
+  min-height: 100vh;
 }
 
 @layer utilities {
   .text-balance {
     text-wrap: balance;
   }
-}
-
-li {
-  list-style: none;
-  width: 36px;
-  height: 26px;
-  display: flex;
-  font-size: 0.85rem;
-  align-items: center;
-  justify-content: center;
 }
 
 input[type="number"]::-webkit-outer-spin-button,
