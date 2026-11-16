@@ -1,4 +1,4 @@
-import type { IsoDate } from "@/domain/date";
+import { formatBrDate, type IsoDate } from "@/domain/date";
 import type { InvoiceStatus } from "@/domain/invoice-summary";
 import { formatBRL, type Cents } from "@/domain/money";
 import type { Priority } from "@/domain/types";
@@ -6,10 +6,7 @@ import type { Priority } from "@/domain/types";
 export const formatMoney = (cents: Cents): string => formatBRL(cents);
 
 // "2026-11-15" -> "15/11/2026". No Date object: the value is a calendar day, not an instant.
-export function formatDate(date: IsoDate): string {
-  const [year, month, day] = date.split("-");
-  return `${day}/${month}/${year}`;
-}
+export const formatDate = (date: IsoDate): string => formatBrDate(date);
 
 export function formatPeriod(start: IsoDate, end: IsoDate): string {
   return `${formatDate(start)} a ${formatDate(end)}`;

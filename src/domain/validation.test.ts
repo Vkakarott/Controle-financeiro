@@ -114,6 +114,8 @@ describe("checkPayableToday", () => {
   it("blocks expenses not yet released", () => {
     const locked = { ...expense, availableFrom: "2026-11-20" };
     expect(errorCode(checkPayableToday(locked, "2026-11-10"))).toBe("not_yet_available");
+    const blocked = checkPayableToday(locked, "2026-11-10");
+    if (!blocked.ok) expect(blocked.error.message).toMatch(/a partir de \d{2}\/\d{2}\/\d{4}\./);
     expect(checkPayableToday(locked, "2026-11-20").ok).toBe(true);
     expect(checkPayableToday(expense, "2026-11-10").ok).toBe(true);
   });

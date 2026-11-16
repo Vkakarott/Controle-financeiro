@@ -1,4 +1,4 @@
-import { isIsoDate, type IsoDate } from "./date";
+import { formatBrDate, isIsoDate, type IsoDate } from "./date";
 import { isCents, type Cents } from "./money";
 import { fail, ok, type DomainError, type Result } from "./result";
 import { PRIORITIES, type Expense, type Income, type Invoice, type Priority } from "./types";
@@ -103,7 +103,7 @@ export function validateReceipt(income: Income, receivedCents: Cents, receivedAt
 // An expense that is not yet released can still be paid, but only on purpose: callers decide.
 export function checkPayableToday(expense: Expense, today: IsoDate): Result<true> {
   if (expense.availableFrom !== null && expense.availableFrom > today) {
-    return fail("not_yet_available", `Esta despesa só pode ser paga a partir de ${expense.availableFrom}.`);
+    return fail("not_yet_available", `Esta despesa só pode ser paga a partir de ${formatBrDate(expense.availableFrom)}.`);
   }
   return ok(true);
 }

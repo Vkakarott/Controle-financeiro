@@ -56,3 +56,9 @@ export function compareDates(a: IsoDate, b: IsoDate): number {
 export function monthsBetween(from: YearMonth, to: YearMonth): number {
   return (to.year - from.year) * 12 + (to.month - from.month);
 }
+
+// "2026-11-15" -> "15/11/2026", for messages shown to the owner.
+export function formatBrDate(date: IsoDate): string {
+  const [year, month, day] = date.split("-");
+  return `${day}/${month}/${year}`;
+}

@@ -75,7 +75,7 @@ export function checkReservation(
     return fail("exceeds_expense", "A reserva não pode passar do valor da despesa.");
   }
   if (amountCents > freeCents) {
-    return fail("insufficient_free_balance", `Saldo livre insuficiente: faltam ${amountCents - freeCents} centavos.`);
+    return fail("insufficient_free_balance", `Saldo livre insuficiente: faltam ${formatBRL(amountCents - freeCents)}.`);
   }
   return ok(true);
 }

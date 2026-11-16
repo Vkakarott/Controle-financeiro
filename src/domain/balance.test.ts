@@ -111,7 +111,7 @@ describe("reservableCents and checkReservation", () => {
   it("rejects reserving above the free balance, telling how much is missing", () => {
     const result = checkReservation(expense, [], 20000, 15000);
     expect(result).toMatchObject({ ok: false, error: { code: "insufficient_free_balance" } });
-    if (!result.ok) expect(result.error.message).toContain("5000");
+    if (!result.ok) expect(result.error.message).toContain("faltam R$ 50,00");
   });
 
   it("rejects paid expenses and non-positive amounts", () => {
