@@ -5,7 +5,8 @@ import { validateIncomeInput, validateReceipt, type IncomeInput } from "@/domain
 import type { PrismaClient } from "@/generated/prisma/client";
 import { runCommand, type CommandReceipt, type Tx } from "@/server/commands/run-command";
 import { fromIso, toDomainIncome } from "@/server/mappers";
-import { checkCategory } from "./categories";
+import { definedOnly } from "./changes";
+import { checkCategory, checkCategoryChange } from "./categories";
 import { resolveInvoiceId } from "./invoices";
 
 export type CreateIncomeInput = Omit<IncomeInput, "invoiceId"> & { invoiceId?: string };
@@ -48,12 +49,12 @@ export function updateIncome(db: PrismaClient, key: string, id: string, changes:
     if (!found.ok) return found;
     if (found.value.status === "received") return fail("income_received", "Entrada já recebida não pode ser alterada.");
 
-    const defined = Object.fromEntries(Object.entries(changes).filter(([, v]) => v !== undefined));
+    const defined = definedOnly(changes);
     const valid = validateIncomeInput({ ...toDomainIncome(found.value), ...defined });
     if (!valid.ok) return valid;
     const invoice = await resolveInvoiceId(tx, changes.invoiceId ?? found.value.invoiceId, valid.value.expectedDate);
     if (!invoice.ok) return invoice;
-    const category = await checkCategory(tx, valid.value.categoryId);
+    const category = await checkCategoryChange(tx, changes.categoryId);
     if (!category.ok) return category;
 
     const { name, amountCents, categoryId, expectedDate } = valid.value;

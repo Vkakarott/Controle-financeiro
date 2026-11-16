@@ -21,23 +21,23 @@ export interface IncomeInput {
   invoiceId: string;
 }
 
-type Check = DomainError | null;
+export type Check = DomainError | null;
 
-const error = (code: string, message: string): DomainError => ({ code, message });
+export const error = (code: string, message: string): DomainError => ({ code, message });
 
-function checkName(name: string): Check {
+export function checkName(name: string): Check {
   return name.trim() === "" ? error("name_required", "Informe um nome.") : null;
 }
 
-function checkPositiveCents(value: unknown, code = "invalid_amount"): Check {
+export function checkPositiveCents(value: unknown, code = "invalid_amount"): Check {
   return isCents(value) && value > 0 ? null : error(code, "O valor deve ser maior que zero.");
 }
 
-function checkDate(value: unknown, code: string, label: string): Check {
+export function checkDate(value: unknown, code: string, label: string): Check {
   return isIsoDate(value) ? null : error(code, `${label} inválida.`);
 }
 
-function firstError(checks: Check[]): DomainError | null {
+export function firstError(checks: Check[]): DomainError | null {
   return checks.find((check) => check !== null) ?? null;
 }
 
