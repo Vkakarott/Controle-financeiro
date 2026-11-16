@@ -26,7 +26,7 @@ function PlanRow({ plan, categories, invoices }: { plan: PlanItem; categories: C
       <span className="text-xs text-zinc-500">
         desde {invoiceName(plan.firstInvoiceStart)}, dia {plan.dayOfMonth}
       </span>
-      <Disclosure label="Ações" align="right" className="ml-auto">
+      <Disclosure label="Ações" itemName={plan.description} align="right" className="ml-auto">
         <div className="flex flex-col gap-4">
           <ActionForm action={updatePlanAction} submitLabel="Salvar alterações" resetOnSuccess={false}>
             <PlanFields plan={plan} categories={categories} invoices={invoices} />

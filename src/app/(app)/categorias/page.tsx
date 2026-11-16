@@ -24,7 +24,7 @@ export default async function CategoriesPage() {
           {categories.map((category) => (
             <li key={category.id} className="flex items-center justify-between gap-2 py-2 text-sm">
               <span>{category.name}</span>
-              <Disclosure label="Ações" align="right">
+              <Disclosure label="Ações" itemName={category.name} align="right">
                 <div className="flex flex-col gap-4">
                   <ActionForm action={renameCategoryAction} submitLabel="Renomear" resetOnSuccess={false}>
                     <input type="hidden" name="id" value={category.id} />

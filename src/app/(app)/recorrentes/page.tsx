@@ -26,7 +26,7 @@ function TemplateRow({ template, categories }: { template: RecurringTemplate; ca
       <span className="text-zinc-500">todo dia {template.dayOfMonth}</span>
       <span className="text-xs text-zinc-500">{span(template)}</span>
       {category && <span className="text-xs text-zinc-500">{category}</span>}
-      <Disclosure label="Ações" align="right" className="ml-auto">
+      <Disclosure label="Ações" itemName={template.name} align="right" className="ml-auto">
         <div className="flex flex-col gap-4">
           <ActionForm action={updateTemplateAction} submitLabel="Salvar alterações" resetOnSuccess={false}>
             <TemplateFields template={template} categories={categories} />

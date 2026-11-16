@@ -2,11 +2,20 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 // Native <details>: opens without JavaScript, and acts as the "are you sure?" step for deletes.
-export function Disclosure({ label, children, className, align = "left" }: { label: string; children: ReactNode; className?: string; align?: "left" | "right" }) {
+interface DisclosureProps {
+  label: string;
+  itemName?: string; // read by screen readers after the label: "Ações de Wi-Fi"
+  children: ReactNode;
+  className?: string;
+  align?: "left" | "right";
+}
+
+export function Disclosure({ label, itemName, children, className, align = "left" }: DisclosureProps) {
   return (
     <details className={cn("group relative", className)}>
       <summary className="w-fit cursor-pointer list-none rounded-md border border-zinc-300 px-2.5 py-1 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800">
         {label}
+        {itemName && <span className="sr-only"> de {itemName}</span>}
       </summary>
       <div
         className={cn(
