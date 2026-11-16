@@ -5,6 +5,7 @@ import { BalanceCards } from "@/components/panel/balance-cards";
 import { InvoiceDetail } from "@/components/panel/invoice-detail";
 import { Notice } from "@/components/panel/notice";
 import { OpeningBalanceSetup } from "@/components/panel/opening-balance";
+import { Projection } from "@/components/panel/projection";
 import { Transit } from "@/components/panel/transit";
 import { Upcoming } from "@/components/panel/upcoming";
 import { prisma } from "@/lib/prisma";
@@ -33,6 +34,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
         <Transit transit={dashboard.transit} />
         <Upcoming items={dashboard.upcoming} />
       </div>
+      <Projection rows={dashboard.projection} />
       {dashboard.selected && (
         <InvoiceDetail
           detail={dashboard.selected}

@@ -5,7 +5,7 @@ import { isCents, type Cents } from "@/domain/money";
 import { fail, ok, type Result } from "@/domain/result";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { runCommand, type CommandReceipt, type Tx } from "@/server/commands/run-command";
-import { fromIso } from "@/server/mappers";
+import { fromIso, toIso } from "@/server/mappers";
 import { balancesOf, loadMoneyState } from "./ledger-state";
 
 const SETTINGS_ID = "singleton";
@@ -64,4 +64,15 @@ export function adjustRealBalance(db: PrismaClient, key: string, input: { target
     await tx.balanceAdjustment.create({ data: { date: fromIso(input.date), deltaCents, reason: input.reason ?? null } });
     return ok({ type: "balance.adjusted", payload: { ...input, deltaCents }, result: { deltaCents } });
   });
+}
+
+export interface SettingsView {
+  invoiceStartDay: number;
+  opening: { balanceCents: Cents; date: IsoDate } | null;
+}
+
+export async function readSettings(db: PrismaClient): Promise<SettingsView> {
+  const row = await db.settings.findUnique({ where: { id: SETTINGS_ID } });
+  const opening = row?.openingBalanceCents != null && row.openingDate ? { balanceCents: row.openingBalanceCents, date: toIso(row.openingDate) } : null;
+  return { invoiceStartDay: row?.invoiceStartDay ?? MIN_INVOICE_START_DAY, opening };
 }

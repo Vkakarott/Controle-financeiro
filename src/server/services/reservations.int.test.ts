@@ -4,7 +4,7 @@ import { createExpense, payExpense } from "./expenses";
 import { createIncome, receiveIncome } from "./incomes";
 import { balancesOf, loadMoneyState } from "./ledger-state";
 import { releaseReservation, reserveForExpense } from "./reservations";
-import { adjustRealBalance, setInvoiceStartDay, setOpeningBalance } from "./settings";
+import { adjustRealBalance, readSettings, setInvoiceStartDay, setOpeningBalance } from "./settings";
 
 const prisma = createTestPrisma();
 
@@ -144,5 +144,14 @@ describe("reservations", () => {
 
     expect((await reserveForExpense(prisma, "r1", { expenseId: id, amountCents: 60_000 })).ok).toBe(true);
     expect((await balances()).freeCents).toBe(20_000);
+  });
+});
+
+describe("readSettings", () => {
+  it("returns the defaults, then what the owner set", async () => {
+    expect(await readSettings(prisma)).toEqual({ invoiceStartDay: 1, opening: null });
+    await open(100_000);
+    await setInvoiceStartDay(prisma, "s1", 10);
+    expect(await readSettings(prisma)).toEqual({ invoiceStartDay: 10, opening: { balanceCents: 100_000, date: "2026-11-01" } });
   });
 });

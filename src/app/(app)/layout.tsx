@@ -10,6 +10,7 @@ const NAV = [
   { href: "/recorrentes", label: "Recorrentes" },
   { href: "/parcelamentos", label: "Parcelamentos" },
   { href: "/categorias", label: "Categorias" },
+  { href: "/configuracoes", label: "Configurações" },
 ];
 
 async function signOutAction(): Promise<void> {
