@@ -19,7 +19,7 @@ Branch local: `feat/redesign-phase-0` (nada foi enviado a remoto).
 
 **Banco e serviços (1.10 a 1.16), em `src/server`**
 - **1.10** Schema completo (`Settings`, `Category`, `Invoice`, `Income`, `Expense`, `Reservation`, `RecurringTemplate`, `InstallmentPlan`, `BalanceAdjustment`, `LedgerEvent`) com constraints em SQL: valores > 0, coerência de pago/recebido, `availableFrom <= dueDate`, `invoiceStartDay` de 1 a 28, `Settings` com linha única.
-- **1.11** `runCommand(db, key, fn)`: grava o evento do ledger e a mudança na mesma transação; falha de domínio desfaz tudo e volta como `Result`; a mesma chave devolve o resultado guardado (`replayed: true`). `runMaintenance` para trabalho do sistema, sem chave, que só registra evento quando algo mudou.
+- **1.11** `runCommand` (assinatura atual: `runCommand(db, { key, command, params }, fn)`): grava o evento do ledger e a mudança na mesma transação; falha de domínio desfaz tudo e volta como `Result`; a mesma chave devolve o resultado guardado (`replayed: true`). `runMaintenance` para trabalho do sistema, sem chave, que só registra evento quando algo mudou.
 - **1.12** Despesas: criar, editar, excluir (lógico, libera reservas), pagar (consome reservas; liberação futura exige `force`). Mudar o vencimento não troca a fatura; só `invoiceId` explícito troca.
 - **1.13** Entradas: criar, editar, excluir, receber.
 - **1.14** Reservas (reservar e liberar), saldo inicial (`setOpeningBalance`), ajuste de saldo real (`adjustRealBalance`) e dia de início da fatura (`setInvoiceStartDay`).
@@ -29,7 +29,16 @@ Branch local: `feat/redesign-phase-0` (nada foi enviado a remoto).
 **Após 1.16**
 - Serviços de categorias (criar, renomear, excluir), modelos recorrentes e planos de parcelas (criar, editar, excluir), todos via `runCommand`.
 - `today()` em `src/server/clock.ts`: data de hoje no fuso `America/Sao_Paulo`, independente do fuso do servidor. É o único ponto em que o servidor lê o relógio para o domínio.
-- 302 testes passando (unitários e de integração).
+
+**Correções da revisão do Codex (1.10 a 1.16 e serviços seguintes)**
+- `ensureInvoices` que falha (ex.: `date_too_far`) desfaz todas as faturas criadas no caminho; `runMaintenance` agora recebe `Result` e faz rollback como `runCommand`.
+- Editar o valor de uma despesa para abaixo do total das reservas ativas é recusado (`amount_below_reserved`).
+- Ajuste de saldo com data anterior ao saldo inicial é recusado (`adjustment_before_opening`); antes era aceito e ignorado no cálculo.
+- Lançamento gerado por recorrência ou parcela não muda de fatura (ver decisões).
+- `getDashboard` lê tudo numa transação `REPEATABLE READ` (um único snapshot).
+- `runCommand(db, { key, command, params }, fn)`: o evento guarda o comando e o hash SHA-256 dos parâmetros (JSON canônico). Mesma chave com outro comando ou outros parâmetros responde `idempotency_key_reused` e não grava nada.
+- Nome de categoria único sem diferenciar maiúsculas também no banco: índice único em `lower(name)`, só no SQL da migração `category_name_ci` (o Prisma não expressa índice de expressão; o `@unique` saiu do schema).
+- 314 testes passando (unitários e de integração).
 
 ## Decisões aprovadas
 
@@ -77,6 +86,7 @@ Branch local: `feat/redesign-phase-0` (nada foi enviado a remoto).
 ## Pendências
 
 - **Reset do Neon:** aguarda a `DATABASE_URL` do dono e a confirmação explícita dele. O `prisma migrate reset` é bloqueado quando rodado por agente de IA sem consentimento do dono. Tudo foi validado só no Postgres local.
+- **Migração `category_name_ci` no banco de desenvolvimento local:** aplicada só no banco de teste (a suíte aplica sozinha). Aplicar no `finance` com `npx prisma migrate deploy` foi bloqueado para o agente; o dono roda quando quiser.
 - **Rate limit do login:** não implementado; deve entrar antes de expor o app.
 - **Resolução de nomes no MCP** ("Wi-Fi pago"): na camada de serviços, com busca normalizada; ambiguidade devolve candidatos e nunca escreve.
 - Confirmar a política de OAuth do conector do ChatGPT antes da fase de MCP remoto.
