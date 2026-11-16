@@ -50,6 +50,21 @@ Branch local: `feat/redesign-phase-0` (nada foi enviado a remoto).
 - Verificado no navegador contra o `finance_test` (dono de teste, `next start`): criar despesa, reserva recusada por saldo livre, reservar, pagar (reserva consumida), tema claro e escuro, gráfico com tooltip.
 - 351 testes passando.
 
+**MCP com token pessoal, em `src/mcp`, `src/app/api/mcp` e `src/server/auth/access-tokens.ts`**
+- Endpoint `POST /api/mcp` (Streamable HTTP, sem sessão, respostas JSON), autenticado por `Authorization: Bearer <token>`. O `proxy` deixa a rota passar sem sessão; o token não abre as páginas.
+- Tokens pessoais na tabela `AccessToken`: só o SHA-256 é guardado; o segredo (`cfp_…`) aparece uma vez. `npm run token -- create "<nome>"`, `list` e `revoke <id>`.
+- 29 ferramentas. Leitura: `get_summary`, `list_invoices`, `get_invoice`, `get_upcoming`, `get_projection`, `search_entries` e `list_registry`. Escrita: criar, editar, excluir, pagar e receber lançamentos; reservar e liberar; saldo inicial, ajuste de saldo e dia de início; categorias, recorrências e parcelamentos.
+- Resolução de nomes (`src/domain/name-match.ts`, `src/server/services/lookup.ts`): sem acentos, maiúsculas, espaços ou hífens ("wifi" acha "Wi-Fi"). Nome exato vence; senão todas as palavras precisam aparecer. Ambiguidade devolve candidatos com id e não grava nada.
+- Verificado ponta a ponta com `next start` contra o `finance_test`: 401 sem token, `initialize`, `tools/list` e `get_summary` com token.
+- 384 testes passando.
+
+Conectar no Claude Code (com o app publicado em HTTPS ou rodando localmente):
+
+```bash
+npm run token -- create "Claude Code"      # copie o token mostrado
+claude mcp add --transport http financeiro https://<host>/api/mcp --header "Authorization: Bearer <token>"
+```
+
 ## Decisões aprovadas
 
 - **Faturas sobrepostas:** toda entrada, despesa e reserva tem `invoiceId` explícito; a atribuição não depende só da data. Saldo por fatura usa esse campo.
@@ -102,6 +117,18 @@ Branch local: `feat/redesign-phase-0` (nada foi enviado a remoto).
 | Mensagens do domínio mostram reais (`R$ 50,00`) e datas `dd/mm/aaaa` | Nenhum |
 | `globals.css`: removidos o `body` centralizado com `min-width: 1000px` e a regra global de `li` (legado do calendário antigo) | Nenhum; o legado não existe mais |
 | Tabelas da fatura sem contêiner de rolagem horizontal (ele cortava o menu "Ações") | Em tela de celular a tabela pode passar da largura; ver pendências |
+| MCP como rota do próprio app Next (`/api/mcp`), HTTP sem sessão, uma instância do servidor por requisição | Se precisar de notificações do servidor (SSE), ligar sessões no transporte |
+| SDK oficial `@modelcontextprotocol/sdk` fixado em 1.32.2 (versão exata) | Atualizar à mão; trocar de SDK mexe só em `src/mcp` |
+| Token pessoal com prefixo `cfp_` e 32 bytes aleatórios; guardado como SHA-256, sem bcrypt (o segredo é aleatório, não uma senha) | Nenhum |
+| Sem limite de tentativas no endpoint: adivinhar 256 bits é inviável | Acrescentar se aparecer abuso nos logs |
+| Nomes das ferramentas em inglês (são identificadores); títulos, descrições e mensagens em português | Renomear muda só o registro |
+| Valores sempre como texto em reais, na entrada e na saída ("R$ 1.234,56"), nunca centavos crus, para o assistente não errar por 100 | Nenhum |
+| `operationId` opcional. A chave do comando é ferramenta + `operationId` + hash dos argumentos; repetição idêntica é respondida pelo ledger antes de resolver nomes de novo (um "pagar Wi-Fi" repetido não acharia mais a despesa pendente). Mesmo `operationId` com outros argumentos é operação nova. Sem `operationId` não há deduplicação | Se preferir recusar a reutilização, comparar o hash na pré-checagem |
+| Ferramentas de leitura marcadas como só leitura, embora criem faturas que faltam (a mesma rotina do painel) | Nenhum para o dono; é escrituração |
+| Pagar, receber e excluir marcados como destrutivos (sem estorno), para o cliente pedir confirmação | Nenhum |
+| `release_reservations` libera todas as reservas ativas da despesa, uma por comando; repetir termina as que faltaram | Se quiser liberar uma só, aceitar o id da reserva |
+| `get_summary` sem saldo inicial pede o saldo ao dono (via `set_opening_balance`) em vez de falhar | Nenhum |
+| Correção de histórico: o commit `a88ebee` levou o `package.json` com o SDK, mas o lockfile foi para o commit seguinte (`55afb7b`); não reescrevi o histórico | Nenhum depois de `55afb7b` |
 
 ## Pendências
 
@@ -111,11 +138,12 @@ Branch local: `feat/redesign-phase-0` (nada foi enviado a remoto).
 - **Sem testes de componentes React:** a lógica está em funções puras testadas; a interface foi conferida manualmente no navegador.
 - **Rate limit do login:** não implementado; deve entrar antes de expor o app.
 - **Resolução de nomes no MCP** ("Wi-Fi pago"): na camada de serviços, com busca normalizada; ambiguidade devolve candidatos e nunca escreve.
-- Confirmar a política de OAuth do conector do ChatGPT antes da fase de MCP remoto.
+- **OAuth do MCP (bloqueado no dono):** confirmar a política de OAuth do conector do ChatGPT antes de implementar. Também é preciso decidir onde o app fica publicado (domínio HTTPS), porque o OAuth depende da URL pública.
+- **Publicação:** o endpoint MCP só deve ficar exposto com HTTPS. Antes de expor o app, implementar o limite de tentativas do login (abaixo).
 
 ## Próxima etapa
 
-1. MCP (token pessoal primeiro, OAuth depois), usando os mesmos serviços e `runCommand(db, { key, command, params }, fn)`.
+1. OAuth do MCP, depois da decisão do dono sobre a política do conector e o domínio.
 2. Chat integrado.
 3. 1.23 (opcional, por último): referência ao financeiro-app.
 
