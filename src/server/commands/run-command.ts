@@ -101,6 +101,13 @@ export async function runCommand<T>(
   }
 }
 
+// The stored result of a command that already ran with this key, or null. Lets a caller answer a
+// retry before redoing work whose inputs may have changed meanwhile (e.g. resolving a name).
+export async function completedResult(db: PrismaClient, key: string): Promise<{ result: unknown } | null> {
+  const event = await db.ledgerEvent.findUnique({ where: { idempotencyKey: key } });
+  return event ? { result: (event.payload as { result?: unknown }).result ?? null } : null;
+}
+
 export interface MaintenanceOutcome<T> {
   type: string;
   payload: Prisma.InputJsonValue;

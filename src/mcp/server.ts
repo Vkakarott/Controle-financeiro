@@ -1,6 +1,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { McpDeps } from "./deps";
+import { registerEntryTools } from "./entry-tools";
+import { registerMoneyTools } from "./money-tools";
 import { registerReadTools } from "./read-tools";
+import { registerRegistryTools } from "./registry-tools";
 
 const INSTRUCTIONS = [
   "Painel financeiro pessoal de um único dono, em reais. Responda em português.",
@@ -14,5 +17,8 @@ const INSTRUCTIONS = [
 export function createMcpServer(deps: McpDeps): McpServer {
   const server = new McpServer({ name: "controle-financeiro", version: "1.0.0" }, { instructions: INSTRUCTIONS });
   registerReadTools(server, deps);
+  registerEntryTools(server, deps);
+  registerMoneyTools(server, deps);
+  registerRegistryTools(server, deps);
   return server;
 }

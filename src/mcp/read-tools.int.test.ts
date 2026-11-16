@@ -29,10 +29,10 @@ async function seed(): Promise<void> {
 }
 
 describe("read tools", () => {
-  it("lists the tools, all marked read-only", async () => {
+  it("marks exactly the reading tools as read-only", async () => {
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(["get_invoice", "get_projection", "get_summary", "get_upcoming", "list_invoices", "list_registry", "search_entries"]);
-    expect(tools.every((t) => t.annotations?.readOnlyHint === true)).toBe(true);
+    const readOnly = tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name);
+    expect(readOnly.sort()).toEqual(["get_invoice", "get_projection", "get_summary", "get_upcoming", "list_invoices", "list_registry", "search_entries"]);
   });
 
   it("asks for the opening balance before anything else", async () => {
