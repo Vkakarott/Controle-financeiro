@@ -7,6 +7,7 @@ datasource db {
   provider = "postgresql"
 }
 
+// At most one row: a SQL unique index on a constant enforces the single owner (migration single_owner).
 model User {
   id        String   @id @default(cuid())
   name      String

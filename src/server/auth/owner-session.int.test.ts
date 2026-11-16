@@ -31,3 +31,15 @@ describe("isOwnerSession", () => {
     expect(await isOwnerSession(prisma, { user: { id: owner.id } })).toBe(false);
   });
 });
+
+describe("single owner", () => {
+  it("lets the database hold only one user, so a second account can never pass as the owner", async () => {
+    await seedOwner(prisma, { name: "Dono", email: "dono@teste.local", password: "senha-longa-123" });
+    const owner = await prisma.user.findFirstOrThrow();
+
+    await expect(prisma.user.create({ data: { name: "Outro", email: "outro@teste.local", password: "x" } })).rejects.toThrow();
+    expect(await prisma.user.count()).toBe(1);
+    expect(await isOwnerSession(prisma, { user: { id: owner.id } })).toBe(true);
+    expect(await seedOwner(prisma, { name: "Outro", email: "outro@teste.local", password: "outra-senha-123" })).toEqual({ created: false });
+  });
+});
