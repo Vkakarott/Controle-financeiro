@@ -3,6 +3,13 @@
 Redesenho do Controle-financeiro: painel financeiro pessoal conversacional (app web + MCP + chat), uso solo.
 Branch local: `feat/redesign-phase-0` (nada foi enviado a remoto).
 
+## Estado atual (16/11/2026)
+
+- **Trabalho parado por decisão do dono.** Concluídos: fase 0, domínio (1.1 a 1.9), banco e serviços (1.10 a 1.16), painel (1.17 a 1.22) e MCP com token pessoal, além das correções de três revisões do Codex.
+- Último commit de código: `9c95137`; último commit de documentação: este arquivo. Tudo é local; nada foi enviado a remoto.
+- 416 testes passando (Vitest, unitários e de integração), lint sem erros (1 aviso antigo em `src/components/ui/chart.tsx`), `tsc` e `npm run build` limpos.
+- Não feito, por depender do dono: OAuth do MCP, publicação, reset do Neon. Não começado: chat integrado.
+
 ## O que foi feito
 
 **Fase 0 (0.1 a 0.8)**
@@ -163,9 +170,9 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 - **Painel no celular:** as tabelas da fatura não têm rolagem horizontal; em telas estreitas podem passar da largura. Resolver com layout em cartões no celular.
 - **Sem testes de componentes React:** a lógica está em funções puras testadas; a interface foi conferida manualmente no navegador.
 - **Rate limit do login:** não implementado; deve entrar antes de expor o app.
-- **Resolução de nomes no MCP** ("Wi-Fi pago"): na camada de serviços, com busca normalizada; ambiguidade devolve candidatos e nunca escreve.
+- **Revisão do Codex dos 9 últimos commits** (`deeadbf` a `605c122`: correções da revisão do MCP e o registro delas aqui): ainda não revisados.
 - **OAuth do MCP (bloqueado no dono):** confirmar a política de OAuth do conector do ChatGPT antes de implementar. Também é preciso decidir onde o app fica publicado (domínio HTTPS), porque o OAuth depende da URL pública.
-- **Publicação:** o endpoint MCP só deve ficar exposto com HTTPS. Antes de expor o app, implementar o limite de tentativas do login (abaixo).
+- **Publicação:** o endpoint MCP só deve ficar exposto com HTTPS. Antes de expor o app, implementar o limite de tentativas do login (acima).
 
 ## Próxima etapa
 
@@ -178,10 +185,23 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 ```bash
 docker compose up -d          # Postgres 17 local (bancos finance e finance_test)
 cp .env.example .env          # ajustar DATABASE_URL, DATABASE_URL_TEST e AUTH_SECRET
-npx prisma migrate dev        # aplica as migrações no banco de desenvolvimento
+npx prisma migrate deploy     # aplica as migrações pendentes no banco de desenvolvimento (sem reset)
 OWNER_NAME=... OWNER_EMAIL=... OWNER_PASSWORD=... npm run seed:owner   # senha com 12+ caracteres
 npm run dev                   # http://localhost:3000
 ```
+
+Use `migrate deploy`, não `migrate dev`: três migrações têm SQL que o Prisma não expressa no schema (índices de expressão), e o `deploy` só aplica o que falta, sem banco sombra nem reset.
+
+Conectar o MCP localmente (com `npm run dev` no ar):
+
+```bash
+npm run token -- create "Claude Code"      # mostra o token uma única vez
+claude mcp add --transport http financeiro http://localhost:3000/api/mcp --header "Authorization: Bearer <token>"
+npm run token -- list                      # tokens existentes (sem segredo)
+npm run token -- revoke <id>               # revoga um token
+```
+
+Fora da máquina local, só com HTTPS (veja Pendências).
 
 Verificações:
 
