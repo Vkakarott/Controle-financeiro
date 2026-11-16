@@ -24,6 +24,12 @@ describe("template forms", () => {
     expect(parseTemplateCreate(formOf({ ...base, kind: "income" }))).toMatchObject({ value: { kind: "income", priority: undefined, availableDaysBeforeDue: null } });
   });
 
+  it("refuses a missing or unknown kind instead of reading it as an expense", () => {
+    expect(parseTemplateCreate(formOf({ ...base, kind: "transfer" }))).toMatchObject({ ok: false, error: { code: "invalid_kind" } });
+    expect(parseTemplateCreate(formOf(base))).toMatchObject({ ok: false, error: { code: "invalid_kind" } });
+    expect(parseTemplateUpdate(formOf({ ...base, id: "t1", kind: "x" }))).toMatchObject({ ok: false, error: { code: "invalid_kind" } });
+  });
+
   it("parses an update; a cleared limit becomes null and an unchanged category is not sent", () => {
     const form = formOf({ ...base, id: "t1", kind: "expense", startDate: "", months: "", categoryId: "c1", originalCategoryId: "c1" });
     expect(parseTemplateUpdate(form)).toMatchObject({ ok: true, value: { id: "t1", changes: { startDate: null, months: null, categoryId: undefined } } });

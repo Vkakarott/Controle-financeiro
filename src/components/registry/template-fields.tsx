@@ -1,10 +1,15 @@
+"use client";
+
+import { useState } from "react";
 import { CategorySelect } from "@/components/entries/selects";
 import { DateInput, Field, MoneyInput, NumberInput, Select, TextInput } from "@/components/forms/fields";
 import { PRIORITIES, type RecurringTemplate } from "@/domain/types";
 import { centsToInput, PRIORITY_LABEL } from "@/lib/format";
 import type { CategoryItem } from "@/server/services/categories";
 
+// Priority and release days only exist for expenses, so they disappear while "Entrada" is chosen.
 export function TemplateFields({ template, categories }: { template?: RecurringTemplate; categories: CategoryItem[] }) {
+  const [kind, setKind] = useState<RecurringTemplate["kind"]>(template?.kind ?? "expense");
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       {template ? (
@@ -14,7 +19,7 @@ export function TemplateFields({ template, categories }: { template?: RecurringT
         </>
       ) : (
         <Field label="Tipo">
-          <Select name="kind" defaultValue="expense">
+          <Select name="kind" value={kind} onChange={(event) => setKind(event.target.value === "income" ? "income" : "expense")}>
             <option value="expense">Despesa</option>
             <option value="income">Entrada</option>
           </Select>
@@ -29,7 +34,7 @@ export function TemplateFields({ template, categories }: { template?: RecurringT
       <Field label="Dia do mês" hint="De 1 a 31; em meses mais curtos vai para o último dia.">
         <NumberInput name="dayOfMonth" min={1} max={31} defaultValue={template?.dayOfMonth} required />
       </Field>
-      {template?.kind !== "income" && (
+      {kind === "expense" && (
         <>
           <Field label="Prioridade" hint="Só para despesas.">
             <Select name="priority" defaultValue={template?.priority ?? "none"}>

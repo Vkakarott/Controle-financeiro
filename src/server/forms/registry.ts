@@ -1,4 +1,4 @@
-import { ok, type Result } from "@/domain/result";
+import { fail, ok, type Result } from "@/domain/result";
 import type { TemplateInput } from "@/domain/schedule-validation";
 import type { CreatePlanInput, UpdatePlanInput } from "@/server/services/installment-plans";
 import type { UpdateTemplateInput } from "@/server/services/recurring-templates";
@@ -29,17 +29,25 @@ function templateFields(form: FormData, kind: TemplateInput["kind"]) {
   });
 }
 
+// Anything other than the two kinds is refused, never silently read as "expense".
+function parseKind(form: FormData): Result<TemplateInput["kind"]> {
+  const kind = optionalText(form, "kind");
+  return kind === "income" || kind === "expense" ? ok(kind) : fail("invalid_kind", "Escolha se é despesa ou entrada.");
+}
+
 export function parseTemplateCreate(form: FormData): Result<TemplateInput> {
-  const kind = optionalText(form, "kind") === "income" ? "income" : "expense";
-  const fields = templateFields(form, kind);
-  return fields.ok ? ok({ kind, ...fields.value, categoryId: optionalText(form, "categoryId") }) : fields;
+  const kind = parseKind(form);
+  if (!kind.ok) return kind;
+  const fields = templateFields(form, kind.value);
+  return fields.ok ? ok({ kind: kind.value, ...fields.value, categoryId: optionalText(form, "categoryId") }) : fields;
 }
 
 export function parseTemplateUpdate(form: FormData): Result<Update<UpdateTemplateInput>> {
   const id = parseId(form);
   if (!id.ok) return id;
-  const kind = optionalText(form, "kind") === "income" ? "income" : "expense";
-  const fields = templateFields(form, kind);
+  const kind = parseKind(form);
+  if (!kind.ok) return kind;
+  const fields = templateFields(form, kind.value);
   return fields.ok ? ok({ id: id.value, changes: { ...fields.value, categoryId: changedCategory(form) } }) : fields;
 }
 
