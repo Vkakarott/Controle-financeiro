@@ -44,6 +44,16 @@ describe("opening balance and adjustments", () => {
     expect(await open(200_000)).toMatchObject({ ok: false, error: { code: "opening_balance_already_set" } });
   });
 
+  it("refuses an adjustment dated before the opening balance", async () => {
+    await open(100_000);
+    expect(await adjustRealBalance(prisma, "a1", { targetCents: 90_000, date: "2026-10-31" })).toMatchObject({
+      ok: false,
+      error: { code: "adjustment_before_opening" },
+    });
+    expect(await prisma.balanceAdjustment.count()).toBe(0);
+    expect((await adjustRealBalance(prisma, "a2", { targetCents: 90_000, date: "2026-11-01" })).ok).toBe(true);
+  });
+
   it("turns a stated real balance into a dated adjustment", async () => {
     await open(100_000);
     const result = await adjustRealBalance(prisma, "a1", { targetCents: 90_000, date: "2026-11-02" });

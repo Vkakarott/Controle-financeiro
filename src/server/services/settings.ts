@@ -47,12 +47,17 @@ export function setOpeningBalance(db: PrismaClient, key: string, input: { balanc
 }
 
 // "My real balance is R$ X": records the difference as a dated adjustment instead of rewriting history.
+// A date before the opening balance would be silently ignored by the balance, so it is refused.
 export function adjustRealBalance(db: PrismaClient, key: string, input: { targetCents: Cents; date: IsoDate; reason?: string }): Receipt<{ deltaCents: Cents }> {
   return runCommand(db, key, async (tx) => {
     if (!isCents(input.targetCents)) return fail("invalid_amount", "Saldo inválido.");
     if (!isIsoDate(input.date)) return fail("invalid_date", "Data inválida.");
-    const balances = balancesOf(await loadMoneyState(tx));
+    const state = await loadMoneyState(tx);
+    const balances = balancesOf(state);
     if (!balances.ok) return balances;
+    if (state.opening && input.date < state.opening.date) {
+      return fail("adjustment_before_opening", "O ajuste não pode ser anterior à data do saldo inicial.");
+    }
 
     const deltaCents = deltaForTargetBalance(balances.value.realCents, input.targetCents);
     if (deltaCents === 0) return fail("no_adjustment_needed", "O saldo informado já é o saldo atual.");
