@@ -1,0 +1,82 @@
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { createExpense } from "@/server/services/expenses";
+import { createIncome } from "@/server/services/incomes";
+import { createRecurringTemplate } from "@/server/services/recurring-templates";
+import { setOpeningBalance } from "@/server/services/settings";
+import { createTestPrisma, resetDatabase } from "@/server/testing/db";
+import { callTool, connectTestClient } from "./testing";
+
+const prisma = createTestPrisma();
+const TODAY = "2026-11-15";
+let client: Client;
+
+beforeEach(async () => {
+  await resetDatabase(prisma);
+  client = await connectTestClient(prisma, TODAY);
+});
+
+afterAll(async () => {
+  await prisma.$disconnect();
+});
+
+async function seed(): Promise<void> {
+  await setOpeningBalance(prisma, "open", { balanceCents: 200_000, date: "2026-11-01" });
+  await createExpense(prisma, "e1", { name: "Wi-Fi", amountCents: 12_000, dueDate: "2026-11-20", priority: "high" });
+  await createExpense(prisma, "e2", { name: "Aluguel", amountCents: 150_000, dueDate: "2026-11-10" });
+  await createIncome(prisma, "i1", { name: "Salário", amountCents: 500_000, expectedDate: "2026-11-25" });
+  await createRecurringTemplate(prisma, "t1", { kind: "expense", name: "Academia", amountCents: 9_000, dayOfMonth: 5 });
+}
+
+describe("read tools", () => {
+  it("lists the tools, all marked read-only", async () => {
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => t.name).sort()).toEqual(["get_invoice", "get_projection", "get_summary", "get_upcoming", "list_invoices", "list_registry", "search_entries"]);
+    expect(tools.every((t) => t.annotations?.readOnlyHint === true)).toBe(true);
+  });
+
+  it("asks for the opening balance before anything else", async () => {
+    const answer = await callTool(client, "get_summary");
+    expect(answer.isError).toBe(false);
+    expect(answer.text).toContain("set_opening_balance");
+  });
+
+  it("summarizes balances, the open invoice and upcoming dues with money as text", async () => {
+    await seed();
+    const { data } = await callTool(client, "get_summary");
+    expect(data).toMatchObject({
+      today: TODAY,
+      balances: { real: "R$ 2.000,00", reserved: "R$ 0,00", free: "R$ 2.000,00" },
+      openInvoice: { name: "novembro/2026", status: "Aberta", toPay: "R$ 1.710,00" },
+    });
+    expect((data as { upcoming: { name: string; overdue: boolean }[] }).upcoming.map((u) => [u.name, u.overdue])).toEqual([
+      ["Academia", true],
+      ["Aluguel", true],
+      ["Wi-Fi", false],
+    ]);
+  });
+
+  it("details an invoice with entry ids and finds entries by loose names", async () => {
+    await seed();
+    const invoice = await callTool(client, "get_invoice");
+    const expenses = (invoice.data as { expenses: { id: string; name: string; origin: string | null }[] }).expenses;
+    expect(expenses.map((e) => [e.name, e.origin])).toEqual([
+      ["Academia", "recorrência"],
+      ["Aluguel", null],
+      ["Wi-Fi", null],
+    ]);
+
+    const found = await callTool(client, "search_entries", { name: "wifi" });
+    expect(found.data).toMatchObject({ expenses: [{ id: expenses[2].id, amount: "R$ 120,00", status: "pendente" }], incomes: [] });
+    expect((await callTool(client, "search_entries", { name: "nada" })).text).toContain("Nada encontrado");
+  });
+
+  it("refuses an unknown invoice and projects the balance", async () => {
+    await seed();
+    expect(await callTool(client, "get_invoice", { invoiceId: "nope" })).toMatchObject({ isError: true });
+    const projection = await callTool(client, "get_projection", { invoices: 2 });
+    expect(projection.data).toHaveLength(2);
+    expect((await callTool(client, "list_invoices")).data).toHaveLength(1);
+    expect((await callTool(client, "list_registry")).data).toMatchObject({ recurring: [{ name: "Academia", amount: "R$ 90,00" }] });
+  });
+});

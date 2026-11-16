@@ -16,6 +16,12 @@ describe("decideAccess", () => {
     expect(decideAccess("/api/auth/callback/credentials", false)).toBe("allow");
   });
 
+  it("lets the MCP endpoint through: it checks the personal token itself", () => {
+    expect(decideAccess("/api/mcp", false)).toBe("allow");
+    expect(decideAccess("/api/mcp/other", false)).toBe("unauthorized");
+    expect(decideAccess("/api/mcpx", false)).toBe("unauthorized");
+  });
+
   it("does not treat look-alike paths as public", () => {
     expect(decideAccess("/api/authx", false)).toBe("unauthorized");
     expect(decideAccess("/signin-admin", false)).toBe("redirect-signin");

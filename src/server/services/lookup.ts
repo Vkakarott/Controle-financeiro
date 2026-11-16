@@ -1,6 +1,6 @@
 import { formatBrDate } from "@/domain/date";
 import { formatBRL } from "@/domain/money";
-import { matchByName } from "@/domain/name-match";
+import { matchByName, type NameMatch } from "@/domain/name-match";
 import type { DomainError } from "@/domain/result";
 import type { Expense, Income, InstallmentPlan, RecurringTemplate } from "@/domain/types";
 import type { PrismaClient } from "@/generated/prisma/client";
@@ -121,4 +121,23 @@ export function resolvePlan(db: PrismaClient, ref: Ref): Promise<Resolution<Inst
     nameOf: (p) => p.description,
     describe: (p) => ({ id: p.id, label: `${p.description} — ${p.totalInstallments}x ${formatBRL(p.amountCents)}` }),
   });
+}
+
+export interface SearchOptions {
+  kind?: "expense" | "income" | "any";
+  pendingOnly?: boolean;
+}
+
+// Every expense and income matching the name (same rules as the resolvers), for "what is X?".
+export async function searchEntries(db: PrismaClient, name: string, options: SearchOptions = {}): Promise<{ expenses: Expense[]; incomes: Income[] }> {
+  const kind = options.kind ?? "any";
+  const [expenseRows, incomeRows] = await Promise.all([
+    kind === "income" ? [] : db.expense.findMany({ where: { deletedAt: null, ...(options.pendingOnly && { status: "pending" as const }) }, orderBy: { dueDate: "asc" } }),
+    kind === "expense" ? [] : db.income.findMany({ where: { deletedAt: null, ...(options.pendingOnly && { status: "receivable" as const }) }, orderBy: { expectedDate: "asc" } }),
+  ]);
+  const all = <T>(match: NameMatch<T>): T[] => (match.kind === "one" ? [match.item] : match.kind === "many" ? match.items : []);
+  return {
+    expenses: all(matchByName(expenseRows.map(toDomainExpense), name, (e) => e.name)),
+    incomes: all(matchByName(incomeRows.map(toDomainIncome), name, (i) => i.name)),
+  };
 }
