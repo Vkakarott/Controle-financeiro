@@ -65,6 +65,16 @@ npm run token -- create "Claude Code"      # copie o token mostrado
 claude mcp add --transport http financeiro https://<host>/api/mcp --header "Authorization: Bearer <token>"
 ```
 
+**Correções da segunda revisão do Codex (até `a17e7b7`)**
+- Pagamento e recebimento com data depois de hoje são recusados (`future_paid_at`, `future_received_at`); os campos de data do painel têm `max` = hoje.
+- Cada ação e cada página do painel exigem a sessão do dono que existe agora (`isOwnerSession`), não só uma sessão qualquer.
+- Ajuste de saldo com data passada mede a diferença contra o saldo **naquele dia** (`realBalanceOn`), não contra o saldo atual. Data futura é recusada (`future_adjustment_date`).
+- Recorrência: o formulário esconde prioridade e liberação quando o tipo é Entrada; tipo ausente ou desconhecido é recusado (`invalid_kind`).
+- Menus "Ações" têm rótulo acessível com o nome do item ("Ações de Wi-Fi", texto só para leitor de tela).
+- Regra de renovação da chave do formulário extraída para `nextOperation` e testada; envio duplo testado ponta a ponta no servidor (o mesmo envio em paralelo grava uma vez).
+- O Vitest passou a aceitar `*.test.tsx`.
+- 402 testes passando.
+
 ## Decisões aprovadas
 
 - **Faturas sobrepostas:** toda entrada, despesa e reserva tem `invoiceId` explícito; a atribuição não depende só da data. Saldo por fatura usa esse campo.
@@ -129,6 +139,11 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 | `release_reservations` libera todas as reservas ativas da despesa, uma por comando; repetir termina as que faltaram | Se quiser liberar uma só, aceitar o id da reserva |
 | `get_summary` sem saldo inicial pede o saldo ao dono (via `set_opening_balance`) em vez de falhar | Nenhum |
 | Correção de histórico: o commit `a88ebee` levou o `package.json` com o SDK, mas o lockfile foi para o commit seguinte (`55afb7b`); não reescrevi o histórico | Nenhum depois de `55afb7b` |
+| `payExpense`, `receiveIncome` e `adjustRealBalance` recebem `today` como parâmetro separado, fora do `input`: assim "hoje" não entra no hash de idempotência, e repetir no dia seguinte continua sendo a mesma operação | Nenhum |
+| Ajuste datado no passado: diferença calculada contra o saldo ao fim daquele dia; o ajuste desloca todos os saldos posteriores pela mesma diferença | Se preferir "só ajuste com o saldo de hoje", restringir a data a hoje |
+| Sessão do dono: o id da sessão precisa existir na tabela `User` (o app tem um único usuário). Uma consulta a mais por ação e por página | Nenhum |
+| Sem testes de componente renderizado no navegador (exigiria jsdom e Testing Library); a lógica do formulário e o envio duplo são testados sem DOM | Adicionar as dependências se a interface crescer |
+| Deslize de processo: o commit `05dd96b` entrou com 2 erros de lint (só no teste novo); corrigido em `24cf9b9`, sem reescrever o histórico | Nenhum depois de `24cf9b9` |
 
 ## Pendências
 
