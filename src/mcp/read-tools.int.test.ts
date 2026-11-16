@@ -29,10 +29,26 @@ async function seed(): Promise<void> {
 }
 
 describe("read tools", () => {
-  it("marks exactly the reading tools as read-only", async () => {
+  it("marks read-only only the tools that never write; the others may launch the current invoice, idempotently", async () => {
     const { tools } = await client.listTools();
     const readOnly = tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name);
-    expect(readOnly.sort()).toEqual(["get_invoice", "get_projection", "get_summary", "get_upcoming", "list_invoices", "list_registry", "search_entries"]);
+    expect(readOnly.sort()).toEqual(["list_registry", "search_entries"]);
+    const withUpkeep = ["get_invoice", "get_projection", "get_summary", "get_upcoming", "list_invoices"];
+    for (const tool of tools.filter((t) => withUpkeep.includes(t.name))) {
+      expect(tool.annotations).toMatchObject({ readOnlyHint: false, idempotentHint: true, destructiveHint: false });
+    }
+  });
+
+  it("does not write in the read-only tools", async () => {
+    await callTool(client, "search_entries", { name: "x" });
+    await callTool(client, "list_registry");
+    expect(await prisma.invoice.count()).toBe(0);
+  });
+
+  it("does write when it reads: the first summary creates the current invoice", async () => {
+    expect(await prisma.invoice.count()).toBe(0);
+    await callTool(client, "get_summary");
+    expect(await prisma.invoice.count()).toBe(1);
   });
 
   it("asks for the opening balance before anything else", async () => {

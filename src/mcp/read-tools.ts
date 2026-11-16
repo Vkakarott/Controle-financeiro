@@ -9,16 +9,20 @@ import type { McpDeps } from "./deps";
 import { failure, success } from "./results";
 import { balancesView, expenseView, incomeView, invoiceView, planView, projectionView, templateView, upcomingView } from "./views";
 
-// Reading also makes sure the invoices up to today exist (same as opening the panel). That is
-// bookkeeping the owner never sees as a change, so these tools are still marked read-only.
-const READ = { readOnlyHint: true, openWorldHint: false } as const;
+// Reading first makes sure the invoices up to today exist and their recurring entries and
+// installments are launched (the same upkeep as opening the panel), so these tools can write and
+// are not marked read-only. The upkeep is idempotent and never destroys anything.
+const READ = { readOnlyHint: false, idempotentHint: true, destructiveHint: false, openWorldHint: false } as const;
+// Pure reads, with no upkeep.
+const READ_ONLY = { readOnlyHint: true, openWorldHint: false } as const;
 
 function registerSummary(server: McpServer, deps: McpDeps): void {
   server.registerTool(
     "get_summary",
     {
       title: "Resumo financeiro",
-      description: "Saldos (real, reservado, livre), fatura aberta, faturas fechadas com pendências e os 10 próximos vencimentos. Comece por aqui.",
+      description:
+        "Saldos (real, reservado, livre), fatura aberta, faturas fechadas com pendências e os 10 próximos vencimentos. Comece por aqui. Antes de ler, cria as faturas que faltam até hoje e lança recorrências e parcelas delas (como ao abrir o painel).",
       annotations: READ,
     },
     async () => {
@@ -108,7 +112,7 @@ function registerSearch(server: McpServer, deps: McpDeps): void {
         kind: z.enum(["expense", "income", "any"]).optional().describe("Só despesas, só entradas ou ambas (padrão)."),
         pendingOnly: z.boolean().optional().describe("Só o que ainda não foi pago ou recebido."),
       },
-      annotations: READ,
+      annotations: READ_ONLY,
     },
     async ({ name, kind, pendingOnly }) => {
       const found = await searchEntries(deps.db, name, { kind, pendingOnly });
@@ -124,7 +128,7 @@ function registerSearch(server: McpServer, deps: McpDeps): void {
 function registerRegistry(server: McpServer, deps: McpDeps): void {
   server.registerTool(
     "list_registry",
-    { title: "Listar cadastros", description: "Categorias, recorrências e compras parceladas ativas.", annotations: READ },
+    { title: "Listar cadastros", description: "Categorias, recorrências e compras parceladas ativas.", annotations: READ_ONLY },
     async () => {
       const [categories, templates, plans] = await Promise.all([listCategories(deps.db), listRecurringTemplates(deps.db), listInstallmentPlans(deps.db)]);
       return success("Cadastros ativos.", {
