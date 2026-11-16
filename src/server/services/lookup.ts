@@ -37,13 +37,21 @@ export function candidatesOf(error: DomainError): Candidate[] {
   return Array.isArray(candidates) ? (candidates as Candidate[]) : [];
 }
 
+// An id wins, but a name sent with it must describe the same item: "pay Wi-Fi (id of Luz)" is a
+// mistake to report, not something to guess about.
+async function resolveById<T>(id: string, name: string | undefined, finder: Finder<T>): Promise<Resolution<T>> {
+  const item = await finder.byId(id);
+  if (!item) return failure("not_found", `Não encontrei ${finder.what} com esse id (ou ela não atende ao filtro pedido).`);
+  if (name?.trim() && matchByName([item], name, finder.nameOf).kind !== "one") {
+    return failure("reference_conflict", `O id informado é de "${finder.nameOf(item)}", não de "${name}". Confirme qual é.`, [finder.describe(item)]);
+  }
+  return { ok: true, value: item };
+}
+
 // Never guesses: one match resolves, several come back as candidates, and nothing is written.
 // Callers that write run this inside the command's transaction, under the same lock.
 async function resolve<T>(ref: Ref, finder: Finder<T>): Promise<Resolution<T>> {
-  if (ref.id) {
-    const item = await finder.byId(ref.id);
-    return item ? { ok: true, value: item } : failure("not_found", `Não encontrei ${finder.what} com esse id.`);
-  }
+  if (ref.id) return resolveById(ref.id, ref.name, finder);
   if (!ref.name?.trim()) return failure("reference_required", `Informe o id ou o nome da ${finder.what}.`);
 
   const match = matchByName(await finder.all(), ref.name, finder.nameOf);
@@ -67,7 +75,7 @@ export function resolveExpense(db: Tx, ref: Ref, filter: EntryFilter = {}): Prom
   return resolve(ref, {
     what: "despesa",
     byId: async (id) => {
-      const row = await db.expense.findFirst({ where: { id, deletedAt: null } });
+      const row = await db.expense.findFirst({ where: { ...where, id } });
       return row && toDomainExpense(row);
     },
     all: async () => (await db.expense.findMany({ where, orderBy: { dueDate: "asc" } })).map(toDomainExpense),
@@ -86,7 +94,7 @@ export function resolveIncome(db: Tx, ref: Ref, filter: EntryFilter = {}): Promi
   return resolve(ref, {
     what: "entrada",
     byId: async (id) => {
-      const row = await db.income.findFirst({ where: { id, deletedAt: null } });
+      const row = await db.income.findFirst({ where: { ...where, id } });
       return row && toDomainIncome(row);
     },
     all: async () => (await db.income.findMany({ where, orderBy: { expectedDate: "asc" } })).map(toDomainIncome),

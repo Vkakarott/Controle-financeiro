@@ -51,6 +51,27 @@ describe("resolveExpense", () => {
     expect(await resolveExpense(prisma, { name: "internet" }, { invoiceId })).toMatchObject({ ok: true, value: { id: november } });
   });
 
+  it("refuses an id sent with the name of something else", async () => {
+    const wifi = await expense("e1", "Wi-Fi", "2026-11-10");
+    await expense("e2", "Luz", "2026-11-10");
+
+    const conflict = await resolveExpense(prisma, { id: wifi, name: "luz" });
+    expect(conflict).toMatchObject({ ok: false, error: { code: "reference_conflict" } });
+    expect(!conflict.ok && candidatesOf(conflict.error)).toEqual([{ id: wifi, label: "Wi-Fi — R$ 100,00 — vence 10/11/2026" }]);
+    expect(await resolveExpense(prisma, { id: wifi, name: "wifi" })).toMatchObject({ ok: true, value: { id: wifi } });
+  });
+
+  it("applies the invoice and status filters to id lookups too", async () => {
+    const november = await expense("e1", "Internet", "2026-11-10");
+    const december = await expense("e2", "Internet", "2026-12-10");
+    const decemberInvoice = (await prisma.expense.findUniqueOrThrow({ where: { id: december } })).invoiceId;
+
+    expect(await resolveExpense(prisma, { id: november }, { invoiceId: decemberInvoice })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    await payExpense(prisma, "p1", { expenseId: november, paidAt: "2026-11-10" }, "2026-12-31");
+    expect(await resolveExpense(prisma, { id: november }, { pendingOnly: true })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(await resolveExpense(prisma, { id: november })).toMatchObject({ ok: true });
+  });
+
   it("ignores deleted expenses", async () => {
     const id = await expense("e1", "Luz", "2026-11-10");
     await deleteExpense(prisma, "d1", id);
