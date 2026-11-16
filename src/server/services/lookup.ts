@@ -1,0 +1,124 @@
+import { formatBrDate } from "@/domain/date";
+import { formatBRL } from "@/domain/money";
+import { matchByName } from "@/domain/name-match";
+import type { DomainError } from "@/domain/result";
+import type { Expense, Income, InstallmentPlan, RecurringTemplate } from "@/domain/types";
+import type { PrismaClient } from "@/generated/prisma/client";
+import { toDomainExpense, toDomainIncome, toDomainPlan, toDomainTemplate } from "@/server/mappers";
+
+// How the assistant points at something: by id, or by the name the owner used.
+export interface Ref {
+  id?: string;
+  name?: string;
+}
+
+export interface Candidate {
+  id: string;
+  label: string;
+}
+
+// Like Result, but a failure may carry the candidates the owner has to choose from.
+export type Resolution<T> = { ok: true; value: T } | { ok: false; error: DomainError; candidates: Candidate[] };
+
+interface Finder<T> {
+  what: string; // "despesa", used in messages
+  byId: (id: string) => Promise<T | null>;
+  all: () => Promise<T[]>;
+  nameOf: (item: T) => string;
+  describe: (item: T) => Candidate;
+}
+
+const failure = <T>(code: string, message: string, candidates: Candidate[] = []): Resolution<T> => ({ ok: false, error: { code, message }, candidates });
+
+// Never guesses: one match resolves, several come back as candidates, and nothing is written.
+async function resolve<T>(ref: Ref, finder: Finder<T>): Promise<Resolution<T>> {
+  if (ref.id) {
+    const item = await finder.byId(ref.id);
+    return item ? { ok: true, value: item } : failure("not_found", `Não encontrei ${finder.what} com esse id.`);
+  }
+  if (!ref.name?.trim()) return failure("reference_required", `Informe o id ou o nome da ${finder.what}.`);
+
+  const match = matchByName(await finder.all(), ref.name, finder.nameOf);
+  if (match.kind === "one") return { ok: true, value: match.item };
+  if (match.kind === "none") return failure("not_found", `Não encontrei ${finder.what} chamada "${ref.name}".`);
+  return failure("ambiguous", `Há mais de uma ${finder.what} para "${ref.name}". Escolha pelo id.`, match.items.map(finder.describe));
+}
+
+export interface EntryFilter {
+  invoiceId?: string;
+  pendingOnly?: boolean; // only what can still be paid, received or edited
+}
+
+function describeExpense(e: Expense): Candidate {
+  const state = e.status === "paid" ? "paga" : `vence ${formatBrDate(e.dueDate)}`;
+  return { id: e.id, label: `${e.name} — ${formatBRL(e.amountCents)} — ${state}` };
+}
+
+export function resolveExpense(db: PrismaClient, ref: Ref, filter: EntryFilter = {}): Promise<Resolution<Expense>> {
+  const where = { deletedAt: null, ...(filter.invoiceId && { invoiceId: filter.invoiceId }), ...(filter.pendingOnly && { status: "pending" as const }) };
+  return resolve(ref, {
+    what: "despesa",
+    byId: async (id) => {
+      const row = await db.expense.findFirst({ where: { id, deletedAt: null } });
+      return row && toDomainExpense(row);
+    },
+    all: async () => (await db.expense.findMany({ where, orderBy: { dueDate: "asc" } })).map(toDomainExpense),
+    nameOf: (e) => e.name,
+    describe: describeExpense,
+  });
+}
+
+function describeIncome(i: Income): Candidate {
+  const state = i.status === "received" ? "recebida" : `prevista para ${formatBrDate(i.expectedDate)}`;
+  return { id: i.id, label: `${i.name} — ${formatBRL(i.amountCents)} — ${state}` };
+}
+
+export function resolveIncome(db: PrismaClient, ref: Ref, filter: EntryFilter = {}): Promise<Resolution<Income>> {
+  const where = { deletedAt: null, ...(filter.invoiceId && { invoiceId: filter.invoiceId }), ...(filter.pendingOnly && { status: "receivable" as const }) };
+  return resolve(ref, {
+    what: "entrada",
+    byId: async (id) => {
+      const row = await db.income.findFirst({ where: { id, deletedAt: null } });
+      return row && toDomainIncome(row);
+    },
+    all: async () => (await db.income.findMany({ where, orderBy: { expectedDate: "asc" } })).map(toDomainIncome),
+    nameOf: (i) => i.name,
+    describe: describeIncome,
+  });
+}
+
+export function resolveCategory(db: PrismaClient, ref: Ref): Promise<Resolution<{ id: string; name: string }>> {
+  return resolve(ref, {
+    what: "categoria",
+    byId: (id) => db.category.findFirst({ where: { id, deletedAt: null }, select: { id: true, name: true } }),
+    all: () => db.category.findMany({ where: { deletedAt: null }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+    nameOf: (c) => c.name,
+    describe: (c) => ({ id: c.id, label: c.name }),
+  });
+}
+
+export function resolveTemplate(db: PrismaClient, ref: Ref): Promise<Resolution<RecurringTemplate>> {
+  return resolve(ref, {
+    what: "recorrência",
+    byId: async (id) => {
+      const row = await db.recurringTemplate.findFirst({ where: { id, deletedAt: null } });
+      return row && toDomainTemplate(row);
+    },
+    all: async () => (await db.recurringTemplate.findMany({ where: { deletedAt: null }, orderBy: { name: "asc" } })).map(toDomainTemplate),
+    nameOf: (t) => t.name,
+    describe: (t) => ({ id: t.id, label: `${t.name} — ${formatBRL(t.amountCents)} todo dia ${t.dayOfMonth}` }),
+  });
+}
+
+export function resolvePlan(db: PrismaClient, ref: Ref): Promise<Resolution<InstallmentPlan>> {
+  return resolve(ref, {
+    what: "compra parcelada",
+    byId: async (id) => {
+      const row = await db.installmentPlan.findFirst({ where: { id, deletedAt: null } });
+      return row && toDomainPlan(row);
+    },
+    all: async () => (await db.installmentPlan.findMany({ where: { deletedAt: null }, orderBy: { description: "asc" } })).map(toDomainPlan),
+    nameOf: (p) => p.description,
+    describe: (p) => ({ id: p.id, label: `${p.description} — ${p.totalInstallments}x ${formatBRL(p.amountCents)}` }),
+  });
+}
