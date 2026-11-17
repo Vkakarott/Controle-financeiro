@@ -9,8 +9,11 @@ export interface AuthenticatedUser {
   email: string;
 }
 
+// Shared with the sign-in throttle, so both see the same account for "Owner@x.com " and "owner@x.com".
+export const emailSchema = z.string().trim().toLowerCase().pipe(z.email());
+
 const credentialsSchema = z.object({
-  email: z.string().trim().toLowerCase().pipe(z.email()),
+  email: emailSchema,
   password: z.string().min(1),
 });
 

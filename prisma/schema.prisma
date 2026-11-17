@@ -208,3 +208,12 @@ model AccessToken {
   lastUsedAt DateTime?
   revokedAt  DateTime?
 }
+
+// Sign-in attempt counter, one row per key ("account:<e-mail>" or "ip:<address>"). Kept in the
+// database so every app instance shares the same count. See src/server/auth/login-throttle.ts.
+model LoginThrottle {
+  key         String    @id
+  attempts    Int
+  windowStart DateTime
+  lockedUntil DateTime?
+}

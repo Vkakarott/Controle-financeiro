@@ -6,6 +6,7 @@ import { signIn } from "next-auth/react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
+import { signInErrorMessage } from "@/lib/sign-in-codes";
 
 const schema = z.object({
   email: z.email("E-mail inválido."),
@@ -28,7 +29,7 @@ export default function SignInPage() {
     const result = await signIn("credentials", { redirect: false, ...data });
 
     if (result?.error) {
-      setError("E-mail ou senha incorretos.");
+      setError(signInErrorMessage(result.code));
       return;
     }
     router.push("/");
