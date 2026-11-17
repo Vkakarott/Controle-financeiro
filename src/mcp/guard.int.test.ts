@@ -1,6 +1,8 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PrismaClient } from "@/generated/prisma/client";
+import { Prisma, type PrismaClient } from "@/generated/prisma/client";
+import type { Tx } from "@/server/commands/run-command";
 import { createTestPrisma, resetDatabase } from "@/server/testing/db";
+import { INTERNAL_ERROR_MESSAGE } from "./guard";
 import { callTool, connectTestClient } from "./testing";
 
 const logged = vi.hoisted(() => vi.fn());
@@ -24,6 +26,21 @@ const broken = new Proxy({} as PrismaClient, {
   },
 });
 
+type TxCallback = (tx: Tx) => Promise<unknown>;
+type TxOptions = { isolationLevel?: Prisma.TransactionIsolationLevel };
+
+// The real database, except that the dashboard read (the REPEATABLE READ transaction, which runs
+// after the invoice upkeep has committed) fails.
+const failingDashboard = new Proxy(prisma, {
+  get(target, prop) {
+    if (prop !== "$transaction") return Reflect.get(target, prop);
+    return (fn: TxCallback, options?: TxOptions) => {
+      if (options?.isolationLevel === Prisma.TransactionIsolationLevel.RepeatableRead) throw new Error("read failed at /Users/secret/dashboard.ts:1");
+      return target.$transaction(fn, options);
+    };
+  },
+});
+
 describe("tool guard", () => {
   it("answers an unexpected failure generically, logs it, and leaks no internal detail", async () => {
     const client = await connectTestClient(broken, "2026-11-15");
@@ -32,6 +49,16 @@ describe("tool guard", () => {
     expect(answer).toMatchObject({ isError: true, data: { code: "internal_error" } });
     expect(answer.text).not.toMatch(/invocation|secret|P2020|\.ts/);
     expect(logged).toHaveBeenCalledWith(expect.objectContaining({ tool: "get_summary" }), "mcp tool failed");
+  });
+
+  it("does not claim that nothing changed when a read fails after the invoice upkeep committed", async () => {
+    const client = await connectTestClient(failingDashboard, "2026-11-15");
+    const answer = await callTool(client, "get_summary");
+
+    expect(answer).toMatchObject({ isError: true, data: { code: "internal_error" } });
+    expect(answer.text).toContain(INTERNAL_ERROR_MESSAGE);
+    expect(answer.text).not.toMatch(/nada foi alterado|secret/i);
+    expect(await prisma.invoice.count()).toBeGreaterThan(0);
   });
 
   it("refuses an amount above what the database holds before touching it", async () => {
