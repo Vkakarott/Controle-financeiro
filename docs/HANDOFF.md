@@ -3,12 +3,12 @@
 Redesenho do Controle-financeiro: painel financeiro pessoal conversacional (app web + MCP + chat), uso solo.
 Branch local: `feat/redesign-phase-0` (nada foi enviado a remoto).
 
-## Estado atual (16/11/2026)
+## Estado atual (17/11/2026)
 
-- **Trabalho parado por decisão do dono.** Concluídos: fase 0, domínio (1.1 a 1.9), banco e serviços (1.10 a 1.16), painel (1.17 a 1.22) e MCP com token pessoal, além das correções de três revisões do Codex.
-- Último commit de código: `9c95137`; último commit de documentação: este arquivo. Tudo é local; nada foi enviado a remoto.
-- 416 testes passando (Vitest, unitários e de integração), lint sem erros (1 aviso antigo em `src/components/ui/chart.tsx`), `tsc` e `npm run build` limpos.
-- Não feito, por depender do dono: OAuth do MCP, publicação, reset do Neon. Não começado: chat integrado.
+- **Trabalho parado por decisão do dono.** Concluídos: fase 0, domínio (1.1 a 1.9), banco e serviços (1.10 a 1.16), painel (1.17 a 1.22), MCP com token pessoal, limite de tentativas do login, painel no celular (cartões) e as correções de quatro revisões.
+- Último commit de código: `920b874`; último commit de documentação: este arquivo. Tudo é local; nada foi enviado a remoto.
+- 447 testes passando (Vitest, unitários e de integração), lint sem erros (1 aviso antigo em `src/components/ui/chart.tsx`), `tsc` e `npm run build` limpos.
+- Não feito, por depender do dono: OAuth do MCP, publicação, reset do Neon, `migrate deploy` no banco `finance` (agora são 4 migrações pendentes). Não começado: chat integrado.
 
 ## O que foi feito
 
@@ -82,7 +82,7 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 - O Vitest passou a aceitar `*.test.tsx`.
 - 402 testes passando.
 
-**Correções da revisão do Codex do MCP (até `e786eeb`)**
+**Correções da revisão do Codex do MCP (`deeadbf` a `9c95137`, registradas em `605c122`)**
 - Erro inesperado numa ferramenta MCP vai completo para o log e chega ao cliente como mensagem genérica (`internal_error`); antes o SDK repassava a mensagem do Prisma, com caminho de arquivo e trecho de código. O guarda vale para toda ferramenta registrada (`src/mcp/guard.ts`).
 - Valores limitados ao `Int` do banco (até R$ 21.474.836,47, `amount_too_large`), na leitura do texto e no domínio; parcelas e meses até 999, dias de liberação até 365.
 - Um único dono garantido pelo banco (migração `single_owner`): não existe um segundo usuário que possa passar por dono.
@@ -92,6 +92,26 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 - Referência com id e nome que não batem é recusada (`reference_conflict`); filtros de fatura e de pendência valem também para busca por id.
 - Saldo inicial com data futura é recusado (`future_opening_date`).
 - 416 testes passando.
+
+**Limite de tentativas do login (`4dbfb0a`), em `src/server/auth`**
+- Tabela `LoginThrottle` (migração `login_throttle`), uma linha por chave: `account:<e-mail normalizado>` ou `ip:<endereço>`. Fica no Postgres, então vale para todas as instâncias.
+- Cada tentativa é contada **antes** de conferir a senha, num único `INSERT … ON CONFLICT DO UPDATE` atômico: requisições em paralelo, em qualquer instância, não passam do limite (teste com 10 em paralelo).
+- Conta: 5 tentativas em 15 min, depois 15 min bloqueada. Endereço: 20 em 15 min, depois 1 h. Bloqueio não é estendido por novas tentativas; ao expirar, a contagem recomeça.
+- Tentativa bloqueada não roda o bcrypt. Login certo zera os dois contadores e apaga linhas paradas há mais de um dia.
+- O `authorize` lança `TooManyAttempts` (`code = "too_many_attempts"`); a tela de entrada mostra "Muitas tentativas de entrada. Aguarde alguns minutos e tente de novo."
+- IP: primeiro valor de `x-forwarded-for`, senão `x-real-ip`, senão `unknown`; limitado a 64 caracteres.
+- Verificado ponta a ponta com `next start` contra o `finance_test`: 5 senhas erradas vindas de 5 IPs diferentes bloqueiam a conta, e a senha certa passa a receber `code=too_many_attempts`.
+
+**Painel no celular (`d783e4b`)**
+- Abaixo de `md` (768 px), as tabelas de despesas e entradas da fatura viram um cartão por lançamento, com o nome da coluna acima de cada valor (`data-label`). É a mesma marcação da tabela, só com CSS: o menu "Ações" existe uma vez por linha.
+- No cartão, o painel de "Ações" abre dentro do fluxo, em largura total (`Disclosure` com `inlineOnNarrow`); no desktop continua flutuante. Só as ações de lançamento usam a opção.
+- Verificado no navegador contra o `finance_test`, com 390 px: cartões, menu aberto dentro do cartão e nenhuma rolagem horizontal. A 1100 px a tabela continua igual.
+
+**Correções da revisão do Codex dos 9 commits do MCP**
+- (a) `eb7515d`: id enviado com nome exige o mesmo nome após normalização (`sameName`). Antes, a busca parcial aceitava `{id de "Internet Casa", name: "Internet"}`.
+- (b) `6e240ae`: a mensagem genérica de erro do MCP não promete mais "Nada foi alterado" (uma leitura pode ter concluído a manutenção das faturas e falhado depois). Testado com falha na leitura do painel depois da manutenção gravada.
+- (c) `920b874`: teste de escrita que falha dentro da transação: nada gravado (nem despesa nem evento do ledger), erro no log e resposta sem detalhe interno.
+- O Codex ficou sem tokens no começo da revisão; ela caiu para o Antigravity (só leitura), que confirmou a solidez geral e apontou quatro achados baixos. Dois eram deste arquivo e foram corrigidos aqui (cabeçalho da seção do MCP e `setOpeningBalance` na decisão sobre `today`). Os outros dois estão nas pendências (`optionalMoney`).
 
 ## Decisões aprovadas
 
@@ -144,7 +164,7 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 | Projeção: uma série (saldo ao fim da fatura) em azul; barra abaixo de zero em vermelho de status, sempre com texto; eixo sempre inclui o zero; tabela equivalente | Nenhum |
 | Mensagens do domínio mostram reais (`R$ 50,00`) e datas `dd/mm/aaaa` | Nenhum |
 | `globals.css`: removidos o `body` centralizado com `min-width: 1000px` e a regra global de `li` (legado do calendário antigo) | Nenhum; o legado não existe mais |
-| Tabelas da fatura sem contêiner de rolagem horizontal (ele cortava o menu "Ações") | Em tela de celular a tabela pode passar da largura; ver pendências |
+| Tabelas da fatura sem contêiner de rolagem horizontal (ele cortava o menu "Ações"); abaixo de `md` viram cartões só com CSS, sem duplicar a marcação | Leitor de tela pode perder a associação com o cabeçalho no modo cartão (o `data-label` aparece como texto antes do valor) |
 | MCP como rota do próprio app Next (`/api/mcp`), HTTP sem sessão, uma instância do servidor por requisição | Se precisar de notificações do servidor (SSE), ligar sessões no transporte |
 | SDK oficial `@modelcontextprotocol/sdk` fixado em 1.32.2 (versão exata) | Atualizar à mão; trocar de SDK mexe só em `src/mcp` |
 | Token pessoal com prefixo `cfp_` e 32 bytes aleatórios; guardado como SHA-256, sem bcrypt (o segredo é aleatório, não uma senha) | Nenhum |
@@ -157,22 +177,30 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 | `release_reservations` libera todas as reservas ativas da despesa numa única transação, com um evento `reservations.released`; falha no meio não libera nenhuma | Se quiser liberar uma só, aceitar o id da reserva |
 | `get_summary` sem saldo inicial pede o saldo ao dono (via `set_opening_balance`) em vez de falhar | Nenhum |
 | Correção de histórico: o commit `a88ebee` levou o `package.json` com o SDK, mas o lockfile foi para o commit seguinte (`55afb7b`); não reescrevi o histórico | Nenhum depois de `55afb7b` |
-| `payExpense`, `receiveIncome` e `adjustRealBalance` recebem `today` como parâmetro separado, fora do `input`: assim "hoje" não entra no hash de idempotência, e repetir no dia seguinte continua sendo a mesma operação | Nenhum |
+| `payExpense`, `receiveIncome`, `adjustRealBalance` e `setOpeningBalance` recebem `today` como parâmetro separado, fora do `input`: assim "hoje" não entra no hash de idempotência, e repetir no dia seguinte continua sendo a mesma operação | Nenhum |
 | Ajuste datado no passado: diferença calculada contra o saldo ao fim daquele dia; o ajuste desloca todos os saldos posteriores pela mesma diferença | Se preferir "só ajuste com o saldo de hoje", restringir a data a hoje |
 | Sessão do dono: o banco aceita no máximo um usuário (índice único em constante, migração `single_owner`), e a sessão precisa apontar para ele. Uma consulta a mais por ação e por página | Para ter mais de um usuário um dia, trocar o índice por um marcador de dono |
 | Sem testes de componente renderizado no navegador (exigiria jsdom e Testing Library); a lógica do formulário e o envio duplo são testados sem DOM | Adicionar as dependências se a interface crescer |
 | Deslize de processo: o commit `05dd96b` entrou com 2 erros de lint (só no teste novo); corrigido em `24cf9b9`, sem reescrever o histórico | Nenhum depois de `24cf9b9` |
+| Login: conta com 5 tentativas/15 min e bloqueio de 15 min; endereço com 20/15 min e bloqueio de 1 h | Alguém que saiba o e-mail do dono pode bloquear o login dele por 15 min de cada vez (o MCP com token continua funcionando). Ajuste em `ACCOUNT_POLICY` e `IP_POLICY` |
+| Tentativa contada antes da senha (e zerada no sucesso), em vez de contar só as falhas | Nenhum; é o que impede requisições paralelas de passar do limite |
+| Tentativa vinda de endereço bloqueado não conta para a conta | Nenhum; um único cliente não bloqueia o dono mais rápido |
+| IP lido de `x-forwarded-for` (primeiro valor). Na Vercel o próprio proxy define o cabeçalho; sem proxy confiável ele pode ser forjado | Fora da Vercel, o limite por endereço pode ser contornado; o limite por conta continua valendo |
+| Horários do limite vêm do relógio da instância (`new Date()`), não do `now()` do banco, para os testes controlarem o tempo | Diferença de relógio entre instâncias muda o bloqueio em segundos; irrelevante |
+| Mensagem de bloqueio sem o tempo restante ("aguarde alguns minutos") | Mostrar os minutos exige passar o horário pelo código de erro |
+| Linhas antigas do `LoginThrottle` são apagadas só depois de um login certo | Ataque com muitos e-mails cria linhas até o próximo login do dono; o limite por endereço reduz isso |
+| Mensagem genérica de erro do MCP: "Não foi possível concluir agora. Antes de repetir uma alteração, confira se ela já foi registrada (repetir com o mesmo operationId é seguro)." | Nenhum |
+| Revisão caiu do Codex (sem tokens até 17/11 01:59) para o Antigravity, em modo plano e sandbox | A lista (a)(b)(c) veio depois de uma revisão do Codex trazida pelo dono |
 
 ## Pendências
 
 - **Reset do Neon:** aguarda a `DATABASE_URL` do dono e a confirmação explícita dele. O `prisma migrate reset` é bloqueado quando rodado por agente de IA sem consentimento do dono. Tudo foi validado só no Postgres local.
-- **Migrações no banco de desenvolvimento local:** `category_name_ci`, `access_tokens` e `single_owner` foram aplicadas só no banco de teste (a suíte aplica sozinha). Aplicar no `finance` com `npx prisma migrate deploy` foi bloqueado para o agente; o dono roda quando quiser. Se o `finance` tiver mais de um usuário, `single_owner` falha e é preciso remover os excedentes antes.
-- **Painel no celular:** as tabelas da fatura não têm rolagem horizontal; em telas estreitas podem passar da largura. Resolver com layout em cartões no celular.
+- **Migrações no banco de desenvolvimento local:** `category_name_ci`, `access_tokens`, `single_owner` e `login_throttle` foram aplicadas só no banco de teste (a suíte aplica sozinha). O dono roda `npx prisma migrate deploy` no `finance` quando quiser. Em 16/11 o `finance` tinha 1 usuário, então `single_owner` deve passar. **Sem `login_throttle` aplicada, o login do `npm run dev` falha** (a tabela não existe).
+- **`optionalMoney` (achado baixo do Antigravity):** `src/server/forms/fields.ts:31` troca `amount_too_large` por `invalid_amount` nos campos de valor pago e recebido do painel, e falta o teste. O MCP não é afetado. Correção de uma linha, igual à de `money`.
 - **Sem testes de componentes React:** a lógica está em funções puras testadas; a interface foi conferida manualmente no navegador.
-- **Rate limit do login:** não implementado; deve entrar antes de expor o app.
-- **Revisão do Codex dos 9 últimos commits** (`deeadbf` a `605c122`: correções da revisão do MCP e o registro delas aqui): ainda não revisados.
+- **Revisão dos commits desta sessão** (`4dbfb0a` a `920b874`): ainda não revisados.
 - **OAuth do MCP (bloqueado no dono):** confirmar a política de OAuth do conector do ChatGPT antes de implementar. Também é preciso decidir onde o app fica publicado (domínio HTTPS), porque o OAuth depende da URL pública.
-- **Publicação:** o endpoint MCP só deve ficar exposto com HTTPS. Antes de expor o app, implementar o limite de tentativas do login (acima).
+- **Publicação:** o endpoint MCP só deve ficar exposto com HTTPS. O limite de tentativas do login já existe; na Vercel o IP vem do proxy dela.
 
 ## Próxima etapa
 
@@ -190,7 +218,7 @@ OWNER_NAME=... OWNER_EMAIL=... OWNER_PASSWORD=... npm run seed:owner   # senha c
 npm run dev                   # http://localhost:3000
 ```
 
-Use `migrate deploy`, não `migrate dev`: três migrações têm SQL que o Prisma não expressa no schema (índices de expressão), e o `deploy` só aplica o que falta, sem banco sombra nem reset.
+Use `migrate deploy`, não `migrate dev`: algumas migrações têm SQL que o Prisma não expressa no schema (índices de expressão), e o `deploy` só aplica o que falta, sem banco sombra nem reset.
 
 Conectar o MCP localmente (com `npm run dev` no ar):
 
