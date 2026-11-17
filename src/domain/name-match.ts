@@ -13,6 +13,12 @@ export function normalizeName(text: string): string {
 // Same as normalizeName, but without spaces: "wi fi" and "wifi" become equal.
 const compact = (text: string): string => normalizeName(text).replace(/ /g, "");
 
+// Whether two names are the same once case, accents, spaces and punctuation are ignored.
+export function sameName(a: string, b: string): boolean {
+  const left = compact(a);
+  return left !== "" && left === compact(b);
+}
+
 export type NameMatch<T> = { kind: "one"; item: T } | { kind: "many"; items: T[] } | { kind: "none" };
 
 function pick<T>(items: T[]): NameMatch<T> | null {

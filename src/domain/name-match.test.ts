@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchByName, normalizeName } from "./name-match";
+import { matchByName, sameName, normalizeName } from "./name-match";
 
 const items = [{ name: "Wi-Fi" }, { name: "Aluguel" }, { name: "Conta de Luz" }, { name: "Luz do escritório" }, { name: "Água" }];
 const byName = (query: string) => matchByName(items, query, (i) => i.name);
@@ -31,5 +31,20 @@ describe("matchByName", () => {
   it("prefers the exact match over partial ones", () => {
     const list = [{ name: "Luz" }, { name: "Conta de Luz" }];
     expect(matchByName(list, "luz", (i) => i.name)).toEqual({ kind: "one", item: { name: "Luz" } });
+  });
+});
+
+describe("sameName", () => {
+  it("ignores case, accents, spaces and punctuation", () => {
+    expect(sameName("Wi-Fi", "wifi")).toBe(true);
+    expect(sameName("Água", "agua")).toBe(true);
+  });
+
+  it("does not accept a part of the name", () => {
+    expect(sameName("Internet Casa", "Internet")).toBe(false);
+  });
+
+  it("never matches an empty name", () => {
+    expect(sameName("", " - ")).toBe(false);
   });
 });

@@ -1,6 +1,6 @@
 import { formatBrDate } from "@/domain/date";
 import { formatBRL } from "@/domain/money";
-import { matchByName, type NameMatch } from "@/domain/name-match";
+import { matchByName, sameName, type NameMatch } from "@/domain/name-match";
 import { fail, type DomainError, type Result } from "@/domain/result";
 import type { Expense, Income, InstallmentPlan, RecurringTemplate } from "@/domain/types";
 import type { PrismaClient } from "@/generated/prisma/client";
@@ -37,12 +37,13 @@ export function candidatesOf(error: DomainError): Candidate[] {
   return Array.isArray(candidates) ? (candidates as Candidate[]) : [];
 }
 
-// An id wins, but a name sent with it must describe the same item: "pay Wi-Fi (id of Luz)" is a
-// mistake to report, not something to guess about.
+// An id wins, but a name sent with it must be that item's name (ignoring case, accents and
+// punctuation): "pay Wi-Fi (id of Luz)" is a mistake to report, not something to guess about.
+// Partial matching does not apply here: "Internet" is not "Internet Casa".
 async function resolveById<T>(id: string, name: string | undefined, finder: Finder<T>): Promise<Resolution<T>> {
   const item = await finder.byId(id);
   if (!item) return failure("not_found", `Não encontrei ${finder.what} com esse id (ou ela não atende ao filtro pedido).`);
-  if (name?.trim() && matchByName([item], name, finder.nameOf).kind !== "one") {
+  if (name?.trim() && !sameName(finder.nameOf(item), name)) {
     return failure("reference_conflict", `O id informado é de "${finder.nameOf(item)}", não de "${name}". Confirme qual é.`, [finder.describe(item)]);
   }
   return { ok: true, value: item };

@@ -61,6 +61,14 @@ describe("resolveExpense", () => {
     expect(await resolveExpense(prisma, { id: wifi, name: "wifi" })).toMatchObject({ ok: true, value: { id: wifi } });
   });
 
+  it("refuses an id sent with a name that only partly matches it", async () => {
+    await expense("e1", "Internet", "2026-11-10");
+    const house = await expense("e2", "Internet Casa", "2026-11-10");
+
+    expect(await resolveExpense(prisma, { id: house, name: "Internet" })).toMatchObject({ ok: false, error: { code: "reference_conflict" } });
+    expect(await resolveExpense(prisma, { id: house, name: "internet-casa" })).toMatchObject({ ok: true, value: { id: house } });
+  });
+
   it("applies the invoice and status filters to id lookups too", async () => {
     const november = await expense("e1", "Internet", "2026-11-10");
     const december = await expense("e2", "Internet", "2026-12-10");
