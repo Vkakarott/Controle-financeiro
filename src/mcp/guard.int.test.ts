@@ -41,6 +41,25 @@ const failingDashboard = new Proxy(prisma, {
   },
 });
 
+// The real database, except that creating an expense fails inside the command's transaction.
+const failingExpenseCreate = new Proxy(prisma, {
+  get(target, prop) {
+    if (prop !== "$transaction") return Reflect.get(target, prop);
+    return (fn: TxCallback, options?: TxOptions) =>
+      target.$transaction((tx) => fn(withFailingExpenseCreate(tx)), options);
+  },
+});
+
+function withFailingExpenseCreate(tx: Tx): Tx {
+  const expense = new Proxy(tx.expense, {
+    get(delegate, method) {
+      if (method === "create") return () => Promise.reject(new Error("Invalid `tx.expense.create()` in /Users/secret/x.ts P2002"));
+      return Reflect.get(delegate, method);
+    },
+  });
+  return new Proxy(tx, { get: (t, prop) => (prop === "expense" ? expense : Reflect.get(t, prop)) });
+}
+
 describe("tool guard", () => {
   it("answers an unexpected failure generically, logs it, and leaks no internal detail", async () => {
     const client = await connectTestClient(broken, "2026-11-15");
@@ -59,6 +78,17 @@ describe("tool guard", () => {
     expect(answer.text).toContain(INTERNAL_ERROR_MESSAGE);
     expect(answer.text).not.toMatch(/nada foi alterado|secret/i);
     expect(await prisma.invoice.count()).toBeGreaterThan(0);
+  });
+
+  it("rolls back a write that fails inside its transaction and leaks no detail", async () => {
+    const client = await connectTestClient(failingExpenseCreate, "2026-11-15");
+    const answer = await callTool(client, "create_expense", { name: "Luz", amount: "100", dueDate: "2026-11-20", operationId: "falha-luz-1" });
+
+    expect(answer).toMatchObject({ isError: true, data: { code: "internal_error" } });
+    expect(answer.text).not.toMatch(/invocation|secret|P2002|\.ts/);
+    expect(await prisma.expense.count()).toBe(0);
+    expect(await prisma.ledgerEvent.count({ where: { idempotencyKey: "mcp:falha-luz-1" } })).toBe(0);
+    expect(logged).toHaveBeenCalledWith(expect.objectContaining({ tool: "create_expense" }), "mcp tool failed");
   });
 
   it("refuses an amount above what the database holds before touching it", async () => {
