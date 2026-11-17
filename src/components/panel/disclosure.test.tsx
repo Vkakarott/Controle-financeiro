@@ -18,4 +18,12 @@ describe("Disclosure", () => {
     const html = renderToStaticMarkup(<Disclosure label="+ Nova despesa">conteúdo</Disclosure>);
     expect(summaryOf(html)).toBe("+ Nova despesa");
   });
+
+  it("opens the panel in the flow below md only when asked", () => {
+    const inline = renderToStaticMarkup(<Disclosure label="Ações" align="right" inlineOnNarrow>x</Disclosure>);
+    const floating = renderToStaticMarkup(<Disclosure label="Ações" align="right">x</Disclosure>);
+    expect(inline).toContain("max-md:static");
+    expect(floating).not.toContain("max-md:static");
+    expect(floating).toContain("absolute right-0");
+  });
 });

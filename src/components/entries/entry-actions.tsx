@@ -62,7 +62,7 @@ function DeleteForm({ id, action, label }: { id: string; action: typeof deleteEx
 export function ExpenseActions({ expense, today, categories, invoices, extra }: EntryContext & { expense: Expense; extra?: React.ReactNode }) {
   if (expense.status === "paid") return null;
   return (
-    <Disclosure label="Ações" itemName={expense.name} align="right">
+    <Disclosure label="Ações" itemName={expense.name} align="right" inlineOnNarrow>
       <div className="flex flex-col gap-4">
         <PayForm expense={expense} today={today} />
         {extra}
@@ -81,7 +81,7 @@ export function ExpenseActions({ expense, today, categories, invoices, extra }: 
 export function IncomeActions({ income, today, categories, invoices }: EntryContext & { income: Income }) {
   if (income.status === "received") return null;
   return (
-    <Disclosure label="Ações" itemName={income.name} align="right">
+    <Disclosure label="Ações" itemName={income.name} align="right" inlineOnNarrow>
       <div className="flex flex-col gap-4">
         <ActionForm action={receiveIncomeAction} submitLabel="Registrar recebimento" resetOnSuccess={false}>
           <input type="hidden" name="id" value={income.id} />
