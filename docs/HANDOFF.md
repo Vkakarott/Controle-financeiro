@@ -1,15 +1,15 @@
 # Handoff da sessão
 
-Redesenho do Controle-financeiro: painel financeiro pessoal conversacional (app web + MCP + chat), uso solo.
+Redesenho do Controle-financeiro: painel financeiro pessoal conversacional (app web + MCP + chat), com cadastro público e dados separados por usuário.
 Branch local: `feat/redesign-phase-0` (nada foi enviado a remoto).
 
 ## Estado atual (22/11/2026)
 
-- Concluídos: fase 0, domínio (1.1 a 1.9), banco e serviços (1.10 a 1.16), painel (1.17 a 1.22), MCP com token pessoal, limite de tentativas do login, painel no celular (cartões), as correções de quatro revisões e, em 22/11, as três rodadas da revisão do Codex sobre o limite do login (terminadas em GO) o banco de produção na Neon e a primeira versão do chat integrado.
-- Último commit de código: `15d3ae3`; último commit de documentação: este arquivo. Tudo é local; nada foi enviado a remoto.
-- 496 testes passando (Vitest, unitários e de integração), lint sem erros (1 aviso antigo em `src/components/ui/chart.tsx`), `tsc` e `npm run build` limpos.
-- Banco de produção: projeto Neon `controle-financeiro` criado em 22/11, com as 6 migrações aplicadas e o schema em dia. O `finance` local também está em dia.
-- Não feito, por depender do dono: OAuth do MCP, publicação (domínio HTTPS), `seed:owner` na Neon e a chave `ANTHROPIC_API_KEY` (sem ela o chat fica desligado). O chat nunca foi executado contra a API real.
+- Concluídos: fase 0, domínio (1.1 a 1.9), banco e serviços (1.10 a 1.16), painel (1.17 a 1.22), MCP com token pessoal, limite de tentativas do login, painel no celular (cartões), as correções de quatro revisões e, em 22/11, as três rodadas da revisão do Codex sobre o limite do login (terminadas em GO) o banco de produção na Neon a primeira versão do chat integrado e, por último, o cadastro público com isolamento de dados por usuário.
+- Último commit de código: `47a740d`; último commit de documentação: este arquivo. Tudo é local; nada foi enviado a remoto.
+- 562 testes passando (Vitest, unitários e de integração), lint sem erros (1 aviso antigo em `src/components/ui/chart.tsx`), `tsc` e `npm run build` limpos.
+- Banco de produção: projeto Neon `controle-financeiro` criado em 22/11, com 6 migrações aplicadas. **A sétima, `multi_user`, não foi aplicada na Neon nem no `finance` local**: só no banco de teste. O código atual não funciona contra um banco sem ela.
+- Não feito, por depender do dono: aplicar a `multi_user` no `finance` e na Neon, OAuth do MCP, publicação (domínio HTTPS), provedor de e-mail (verificação e recuperação de senha) e a chave `ANTHROPIC_API_KEY`. O chat nunca foi executado contra a API real.
 
 ## O que foi feito
 
@@ -19,7 +19,7 @@ Branch local: `feat/redesign-phase-0` (nada foi enviado a remoto).
 - Vitest configurado, com regra de lint que mantém `src/domain` puro (sem Prisma, Next, React nem relógio).
 - Logger (pino) e validação de variáveis de ambiente (zod); `.env.example`.
 - Schema reduzido a `User` com migração-base; helper de banco de teste (`DATABASE_URL_TEST`, nome deve terminar em `_test`).
-- Auth restrita a um único dono (sem cadastro público, sem log de credenciais, `proxy.ts` protegendo tudo menos `/signin` e `/api/auth/*`) e script `seed:owner`.
+- Auth sem log de credenciais, com `proxy.ts` protegendo tudo menos `/signin` e `/api/auth/*`. Na época era restrita a um único dono, com o script `seed:owner`; isso mudou em 22/11 (ver "Cadastro público e dados por usuário").
 
 **Domínio puro (1.1 a 1.9), em `src/domain`**
 - `money`, `date`, `invoice-period`, `types`, `validation`, `balance`, `invoice-summary`, `coverage`, `upcoming`, `recurrence`, `installments`, `projection`.
@@ -60,7 +60,7 @@ Branch local: `feat/redesign-phase-0` (nada foi enviado a remoto).
 
 **MCP com token pessoal, em `src/mcp`, `src/app/api/mcp` e `src/server/auth/access-tokens.ts`**
 - Endpoint `POST /api/mcp` (Streamable HTTP, sem sessão, respostas JSON), autenticado por `Authorization: Bearer <token>`. O `proxy` deixa a rota passar sem sessão; o token não abre as páginas.
-- Tokens pessoais na tabela `AccessToken`: só o SHA-256 é guardado; o segredo (`cfp_…`) aparece uma vez. `npm run token -- create "<nome>"`, `list` e `revoke <id>`.
+- Tokens pessoais na tabela `AccessToken`: só o SHA-256 é guardado; o segredo (`cfp_…`) aparece uma vez. Desde 22/11 cada token pertence a um usuário: `npm run token -- create <e-mail> "<nome>"`, `list <e-mail>` e `revoke <e-mail> <id>`.
 - 29 ferramentas. Leitura: `get_summary`, `list_invoices`, `get_invoice`, `get_upcoming`, `get_projection`, `search_entries` e `list_registry`. Escrita: criar, editar, excluir, pagar e receber lançamentos; reservar e liberar; saldo inicial, ajuste de saldo e dia de início; categorias, recorrências e parcelamentos.
 - Resolução de nomes (`src/domain/name-match.ts`, `src/server/services/lookup.ts`): sem acentos, maiúsculas, espaços ou hífens ("wifi" acha "Wi-Fi"). Nome exato vence; senão todas as palavras precisam aparecer. Ambiguidade devolve candidatos com id e não grava nada.
 - Verificado ponta a ponta com `next start` contra o `finance_test`: 401 sem token, `initialize`, `tools/list` e `get_summary` com token.
@@ -69,13 +69,13 @@ Branch local: `feat/redesign-phase-0` (nada foi enviado a remoto).
 Conectar no Claude Code (com o app publicado em HTTPS ou rodando localmente):
 
 ```bash
-npm run token -- create "Claude Code"      # copie o token mostrado
+npm run token -- create <e-mail> "Claude Code"      # copie o token mostrado
 claude mcp add --transport http financeiro https://<host>/api/mcp --header "Authorization: Bearer <token>"
 ```
 
 **Correções da segunda revisão do Codex (até `a17e7b7`)**
 - Pagamento e recebimento com data depois de hoje são recusados (`future_paid_at`, `future_received_at`); os campos de data do painel têm `max` = hoje.
-- Cada ação e cada página do painel exigem a sessão do dono que existe agora (`isOwnerSession`), não só uma sessão qualquer.
+- Cada ação e cada página do painel exigem a sessão de um usuário que existe agora, não só uma sessão qualquer (hoje em `sessionUser`; na época, `isOwnerSession`).
 - Ajuste de saldo com data passada mede a diferença contra o saldo **naquele dia** (`realBalanceOn`), não contra o saldo atual. Data futura é recusada (`future_adjustment_date`).
 - Recorrência: o formulário esconde prioridade e liberação quando o tipo é Entrada; tipo ausente ou desconhecido é recusado (`invalid_kind`).
 - Menus "Ações" têm rótulo acessível com o nome do item ("Ações de Wi-Fi", texto só para leitor de tela).
@@ -86,7 +86,7 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 **Correções da revisão do Codex do MCP (`deeadbf` a `9c95137`, registradas em `605c122`)**
 - Erro inesperado numa ferramenta MCP vai completo para o log e chega ao cliente como mensagem genérica (`internal_error`); antes o SDK repassava a mensagem do Prisma, com caminho de arquivo e trecho de código. O guarda vale para toda ferramenta registrada (`src/mcp/guard.ts`).
 - Valores limitados ao `Int` do banco (até R$ 21.474.836,47, `amount_too_large`), na leitura do texto e no domínio; parcelas e meses até 999, dias de liberação até 365.
-- Um único dono garantido pelo banco (migração `single_owner`): não existe um segundo usuário que possa passar por dono.
+- Na época, um único dono garantido pelo banco (migração `single_owner`). Substituído em 22/11 pelo isolamento por usuário.
 - Serviços separados em corpo de comando (`xxxCommand`) e envoltório (`xxx`). As ferramentas MCP abrem uma só transação que pega o lock, confere replay, resolve nomes e executa o corpo. Nada muda entre achar "Wi-Fi" e pagá-lo (teste de corrida em `serialized-resolution.int.test.ts`).
 - `release_reservations` numa transação só (tudo ou nada), com replay.
 - Mesmo `operationId` com outros argumentos é recusado.
@@ -133,6 +133,21 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 - **Não verificado:** nenhuma conversa foi feita com uma chave válida. O formato do pedido (ferramentas, parâmetro `fallbacks`) é conferido pelos tipos do SDK e por testes com modelo roteirizado, não pela API.
 - 496 testes passando.
 
+**Cadastro público e dados por usuário (22/11)**
+- `cd62c99` — desenho (seção "Desenho: cadastro público e vários usuários").
+- `80a6b87` — isolamento e migração, juntos porque um não passa nos testes sem o outro:
+  - Migração `20261122000000_multi_user`: `userId` nas 11 tabelas de domínio, preenchido com o único usuário existente; remove `User_single_owner_key`; `Settings` passa a ter uma linha por usuário; unicidades e a regra de faturas sem sobreposição passam a ser por usuário (esta usa a extensão `btree_gist`); as ligações entre tabelas viram chaves compostas (`userId`, id). Nada é apagado. Com dados e um número de usuários diferente de 1, ela para com erro e não altera nada.
+  - `src/server/db/user-db.ts`: `forUser(prisma, userId)`. Todos os serviços, o painel e as ferramentas do MCP recebem esse cliente (`UserDb`); o cliente comum não é aceito pelo compilador.
+  - `src/app/current-user.ts`: páginas e ações obtêm o usuário da sessão e o cliente dele num lugar só. O MCP usa o usuário dono do token (`verifyAccessToken` devolve `userId`). O cabeçalho do app mostra o nome do usuário.
+  - Chat: além da chave, o e-mail do usuário precisa estar em `CHAT_ALLOWED_EMAILS`; fora da lista a página mostra "O chat não está liberado para a sua conta."
+  - `prisma migrate diff` entre o banco de teste migrado e o `schema.prisma` não mostra diferença.
+- `88b28ee` — `proxy`: `/signup` liberado para visitante sem sessão, como `/signin`; com sessão, redireciona para o painel.
+- `6e943b2` — cadastro: página `/signup`, ação `src/app/actions/sign-up.ts` e serviço `src/server/auth/sign-up.ts`. Limites: 5 cadastros por endereço e 3 tentativas por e-mail a cada hora, com bloqueio de 1 hora, em chaves `signup-ip:` e `signup-account:` do `LoginThrottle`. A conta é criada por um único `INSERT … ON CONFLICT DO NOTHING`, então uma conta existente nunca é tocada. O cadastro não inicia sessão.
+- `47a740d` — testes de isolamento com dois usuários: serviços (14 comandos com ids alheios, todos recusados como não encontrado e sem alterar nada do outro), leitura, painel, configurações, ajustes, chaves de idempotência, faturas, fila de comandos, ferramentas do MCP, endpoint do MCP com um token por usuário e chat.
+- Outros testes novos: o cliente com escopo (`user-db.test.ts`, `user-db.int.test.ts`, que também confere que a lista de tabelas com escopo é exatamente a das tabelas com coluna `userId`), a migração aplicada a um banco descartável com os dados de hoje (`multi-user-migration.int.test.ts`), cadastro, tokens por usuário e acesso ao chat.
+- Verificado com `next start` contra o `finance_test`: cadastro de duas contas pela página; cadastro repetido do mesmo e-mail recebe a mesma mensagem e não troca a senha (a senha nova não entra); senha curta mostra o erro; cada conta vê só a própria categoria em `/categorias`; `/signup` com sessão redireciona.
+- 562 testes passando.
+
 **Painel no celular (`d783e4b`)**
 - Abaixo de `md` (768 px), as tabelas de despesas e entradas da fatura viram um cartão por lançamento, com o nome da coluna acima de cada valor (`data-label`). É a mesma marcação da tabela, só com CSS: o menu "Ações" existe uma vez por linha.
 - No cartão, o painel de "Ações" abre dentro do fluxo, em largura total (`Disclosure` com `inlineOnNarrow`); no desktop continua flutuante. Só as ações de lançamento usam a opção.
@@ -146,11 +161,11 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 
 ## Desenho: cadastro público e vários usuários (pedido do dono em 22/11)
 
-Substitui a premissa de dono único. Esta seção é o desenho; o que foi de fato implementado está em "O que foi feito".
+Substitui a premissa de dono único. Esta seção é o desenho, já ajustado ao que foi construído; os commits estão em "O que foi feito".
 
 **Cadastro (`/signup`)**
 - Campos: nome, e-mail e senha de 12 a 72 caracteres (72 bytes é o limite do bcrypt). Mesmo hash do login (bcrypt, custo 12) e mesma normalização de e-mail (sem espaços, minúsculas); e-mail único.
-- Sem enumeração no cadastro: e-mail novo e e-mail já cadastrado recebem a mesma resposta ("Se os dados estiverem certos, a conta foi criada. Entre com seu e-mail e senha.") e pagam o mesmo bcrypt. O cadastro não inicia sessão.
+- Sem enumeração no cadastro: e-mail novo e e-mail já cadastrado recebem a mesma resposta ("Pedido recebido. Se este e-mail ainda não tinha conta, ela foi criada: entre com seu e-mail e senha. Se já tinha, nada mudou.") e pagam o mesmo bcrypt. O cadastro não inicia sessão.
 - Limites reutilizando `LoginThrottle` e `TRUSTED_PROXY_HOPS`, com chaves próprias (`signup-ip:<endereço>` e `signup-account:<e-mail>`), para não misturar com as do login. Cadastro recusado pelo limite responde igual ao aceito.
 - **Limite conhecido:** sem verificação de e-mail, quem cadastra um e-mail e depois tenta entrar com a senha escolhida descobre se o e-mail já existia (entra, ou não entra). Só a verificação de e-mail fecha isso.
 - **Verificação de e-mail e recuperação de senha: não entram.** Nenhum provedor de e-mail está documentado no projeto. Ficam como pendência explícita.
@@ -159,8 +174,8 @@ Substitui a premissa de dono único. Esta seção é o desenho; o que foi de fat
 - Toda tabela de domínio ganha `userId` (obrigatório, com chave estrangeira para `User`): `Settings`, `Category`, `Invoice`, `RecurringTemplate`, `InstallmentPlan`, `Expense`, `Income`, `Reservation`, `BalanceAdjustment`, `LedgerEvent` e `AccessToken`. `LoginThrottle` não é dado de usuário.
 - Três camadas, da mais próxima do código para a mais próxima do banco:
   1. **Cliente com escopo** (`forUser(prisma, userId)`): uma extensão do Prisma acrescenta `userId` a toda leitura, alteração e exclusão dessas tabelas e grava `userId` em toda criação. Os serviços só aceitam esse cliente (o tipo é diferente do cliente comum), então não dá para chamar um serviço sem usuário.
-  2. **Sem valor padrão útil:** uma criação feita fora do cliente com escopo viola a chave estrangeira e falha.
-  3. **Chaves estrangeiras compostas** (`userId` + id) entre as tabelas de domínio, só em SQL: o banco recusa uma despesa de um usuário apontando para categoria, fatura, recorrência ou parcelamento de outro, e uma reserva apontando para despesa de outro.
+  2. **Sem valor padrão útil:** `userId` tem padrão `""` só para os tipos do Prisma não exigirem o campo; uma criação feita fora do cliente com escopo grava `""`, viola a chave estrangeira para `User` e falha.
+  3. **Chaves estrangeiras compostas** (`userId` + id) entre as tabelas de domínio, declaradas no `schema.prisma` (substituem as de uma coluna): o banco recusa uma despesa de um usuário apontando para categoria, fatura, recorrência ou parcelamento de outro, e uma reserva apontando para despesa de outro.
 - Unicidades passam a ser por usuário: nome de categoria (`userId`, `lower(name)`), início de fatura (`userId`, `periodStart`), chave de idempotência (`userId`, `idempotencyKey`) e `Settings` (uma linha por usuário).
 - A fila de comandos (advisory lock) passa a ser por usuário: um usuário não espera o outro.
 - Páginas e ações usam o usuário da sessão; o MCP usa o usuário dono do token; o chat usa o usuário da sessão.
@@ -189,7 +204,7 @@ Substitui a premissa de dono único. Esta seção é o desenho; o que foi de fat
 - **Saldo inicial uma vez só:** `Settings.openingBalanceCents` e `Settings.openingDate` são gravados juntos (constraint) e não mudam depois. Correções viram `BalanceAdjustment` com a diferença datada (`deltaCents <> 0`), e o histórico continua explicável.
 - **Data anterior à primeira fatura exige `invoiceId`:** o sistema não adivinha nem cria faturas para trás; responde `date_before_first_invoice`.
 - **Lançamento gerado não muda de fatura:** despesa ou entrada criada por modelo recorrente ou plano de parcelas é recusada (`generated_entry_move`) se pedir outro `invoiceId`. A materialização confere "este modelo/parcela já está nesta fatura?"; mover faria o sistema recriá-lo (duplicando) ou colidir com o próximo. A data pode mudar dentro da mesma fatura; para mover, excluir e criar um avulso.
-- **Comandos serializados por advisory lock** (`pg_advisory_xact_lock`): um comando por vez, o que torna "conferir saldo e gravar" seguro. Custo baixo por haver um único dono.
+- **Comandos serializados por advisory lock** (`pg_advisory_xact_lock`): um comando por vez **por usuário** (desde 22/11), o que torna "conferir saldo e gravar" seguro.
 
 ## Decisões minhas e custo se estiverem erradas
 
@@ -242,7 +257,7 @@ Substitui a premissa de dono único. Esta seção é o desenho; o que foi de fat
 | Correção de histórico: o commit `a88ebee` levou o `package.json` com o SDK, mas o lockfile foi para o commit seguinte (`55afb7b`); não reescrevi o histórico | Nenhum depois de `55afb7b` |
 | `payExpense`, `receiveIncome`, `adjustRealBalance` e `setOpeningBalance` recebem `today` como parâmetro separado, fora do `input`: assim "hoje" não entra no hash de idempotência, e repetir no dia seguinte continua sendo a mesma operação | Nenhum |
 | Ajuste datado no passado: diferença calculada contra o saldo ao fim daquele dia; o ajuste desloca todos os saldos posteriores pela mesma diferença | Se preferir "só ajuste com o saldo de hoje", restringir a data a hoje |
-| Sessão do dono: o banco aceita no máximo um usuário (índice único em constante, migração `single_owner`), e a sessão precisa apontar para ele. Uma consulta a mais por ação e por página | Para ter mais de um usuário um dia, trocar o índice por um marcador de dono |
+| (Substituída em 22/11 pelo isolamento por usuário.) Sessão do dono: o banco aceitava no máximo um usuário (índice único em constante, migração `single_owner`), e a sessão precisa apontar para ele. Uma consulta a mais por ação e por página | Para ter mais de um usuário um dia, trocar o índice por um marcador de dono |
 | Sem testes de componente renderizado no navegador (exigiria jsdom e Testing Library); a lógica do formulário e o envio duplo são testados sem DOM | Adicionar as dependências se a interface crescer |
 | Deslize de processo: o commit `05dd96b` entrou com 2 erros de lint (só no teste novo); corrigido em `24cf9b9`, sem reescrever o histórico | Nenhum depois de `24cf9b9` |
 | Login: conta com 5 tentativas/15 min e bloqueio de 15 min; endereço com 20/15 min e bloqueio de 1 h | Alguém que saiba o e-mail do dono pode bloquear o login dele por 15 min de cada vez (o MCP com token continua funcionando). Ajuste em `ACCOUNT_POLICY` e `IP_POLICY` |
@@ -262,6 +277,19 @@ Substitui a premissa de dono único. Esta seção é o desenho; o que foi de fat
 | Linhas antigas do `LoginThrottle` são apagadas só depois de um login certo | Ataque com muitos e-mails cria linhas até o próximo login do dono; o limite por endereço reduz isso |
 | Mensagem genérica de erro do MCP: "Não foi possível concluir agora. Antes de repetir uma alteração, confira se ela já foi registrada (repetir com o mesmo operationId é seguro)." | Nenhum |
 | Revisão caiu do Codex (sem tokens até 17/11 01:59) para o Antigravity, em modo plano e sandbox | A lista (a)(b)(c) veio depois de uma revisão do Codex trazida pelo dono |
+| Isolamento por extensão do Prisma (`forUser`) em vez de acrescentar `userId` à mão em cada consulta | A extensão só age em operações de primeiro nível: um `include` ou escrita aninhada não é filtrado por ela (hoje não há nenhum no código de produção, e as chaves compostas garantem que o relacionado é do mesmo usuário). SQL cru também não é filtrado e precisa usar `$userId` |
+| `userId` com padrão `""` no esquema, só para os tipos gerados não exigirem o campo | Parece um valor válido para quem lê o esquema; na prática toda criação sem usuário falha na chave estrangeira |
+| Sem Row Level Security no Postgres | A última barreira é o código (cliente com escopo) mais as chaves compostas; quem usar o cliente comum para ler vê tudo. RLS exigiria um papel de banco sem posse das tabelas |
+| Migração e código de isolamento no mesmo commit (`80a6b87`), embora o pedido listasse a migração como item separado | Um commit maior para revisar; separados, um deles não passaria nos testes |
+| A migração dá todos os dados existentes ao único usuário e recusa qualquer outro caso | Um banco com dados e dois usuários (não deveria existir, por causa do índice antigo) precisaria de atribuição manual |
+| Cadastro responde igual para e-mail novo, e-mail existente e pedido recusado pelo limite | Quem errar o próprio e-mail ou for barrado pelo limite não fica sabendo; e quem cadastra um e-mail e tenta entrar descobre se ele já existia (só verificação de e-mail fecha) |
+| Sem verificação de e-mail: qualquer pessoa cria conta com qualquer e-mail que ainda não tenha conta | Alguém pode ocupar o e-mail de outra pessoa antes dela, inclusive um e-mail listado em `CHAT_ALLOWED_EMAILS` que ainda não tenha se cadastrado |
+| Com `TRUSTED_PROXY_HOPS=0` todos os visitantes dividem o limite de cadastro por endereço | 5 cadastros por hora no total, e qualquer pessoa pode esgotar o limite dos outros; na publicação a variável precisa estar definida |
+| Chat exige e-mail em `CHAT_ALLOWED_EMAILS`; lista vazia não libera ninguém | Depois desta mudança, definir só `ANTHROPIC_API_KEY` não liga mais o chat para o dono: é preciso listar o e-mail dele |
+| Tokens do MCP continuam sendo criados só pelo script, agora por e-mail | Quem se cadastra pelo site não consegue criar token sozinho; falta uma tela de tokens |
+| `seed:owner` mantido como forma de criar uma conta pela linha de comando; não é mais necessário nem limitado a uma conta | Nenhum; pode ser removido |
+| Fila de comandos por usuário usa `hashtext(userId)` | Dois usuários com o mesmo hash dividem a fila; só custa espera |
+| Sessão: um usuário removido do banco continua com o cookie até expirar, mas toda página e ação confere o usuário no banco e recusa | O `proxy` ainda trata esse cookie como sessão e pode redirecionar `/signin` para o painel, que redireciona de volta; hoje não existe exclusão de conta |
 | Chat: os docs não definiam o escopo. Fiz o mínimo: uma página de conversa em texto, sem streaming, sem histórico salvo, sem Markdown | Se o dono esperava outra coisa (chat flutuante no painel, histórico, voz), é trabalho novo por cima deste |
 | Chat só lê por padrão; escrita atrás de `CHAT_ALLOW_WRITES=true` e limitada ao que se desfaz pelo painel. Pagar, receber, excluir, saldo inicial, ajuste de saldo, dia da fatura, recorrências e parcelamentos ficam fora mesmo com escrita ligada | Com o padrão, o chat não lança despesa ("gastei 50 no mercado" responde para usar o painel). Para liberar mais ferramentas, acrescentar o nome em `CHAT_WRITE_TOOLS` |
 | Com escrita ligada, o modelo grava sem botão de confirmação na tela; só a instrução de confirmar quando faltar dado | Um lançamento errado pode ser criado ou editado; corrige-se pelo painel. Um passo de confirmação na interface seria o próximo reforço |
@@ -275,11 +303,14 @@ Substitui a premissa de dono único. Esta seção é o desenho; o que foi de fat
 
 ## Pendências
 
-- **`seed:owner` na Neon (depende do dono):** sem o dono cadastrado no banco de produção, o login não funciona. Rodar `npm run seed:owner` apontando para o projeto `controle-financeiro`, com nome, e-mail e senha definidos pelo dono.
+- **Aplicar a migração `multi_user` (depende do dono):** `npx prisma migrate deploy` no `finance` local e depois na Neon (projeto `controle-financeiro`), com backup antes. No `finance` os dados existentes vão para o único usuário. Na Neon o banco está sem usuários e sem dados, então ela só muda a estrutura; a primeira conta é criada depois em `/signup`. A Neon precisa permitir `CREATE EXTENSION btree_gist`.
+- **Verificação de e-mail e recuperação de senha:** não implementadas, porque o projeto não tem provedor de e-mail documentado. Sem elas, quem esquecer a senha não recupera a conta, e contas podem ser criadas com e-mails de terceiros. Escolher o provedor é decisão do dono.
+- **Tela de tokens do MCP:** hoje só pelo script `npm run token`.
+- **Limite de cadastro na borda:** o limite por endereço depende de `TRUSTED_PROXY_HOPS`; convém também um limite de requisições no provedor (Vercel) antes de divulgar o endereço.
 - **Senha do role da Neon (se o dono quiser):** a URL de conexão passou pelo histórico da sessão do agente em 22/11. Para invalidá-la, redefinir a senha do role no console da Neon e atualizar o `.env.neon`.
-- **Variáveis na publicação:** `DATABASE_URL` (pooled), `DIRECT_URL` (direta, sem `-pooler`), `AUTH_SECRET` e `TRUSTED_PROXY_HOPS=1`. Para o chat: `ANTHROPIC_API_KEY` e, se quiser, `CHAT_MODEL` e `CHAT_ALLOW_WRITES`.
+- **Variáveis na publicação:** `DATABASE_URL` (pooled), `DIRECT_URL` (direta, sem `-pooler`), `AUTH_SECRET` e `TRUSTED_PROXY_HOPS=1`. Para o chat: `ANTHROPIC_API_KEY`, `CHAT_ALLOWED_EMAILS` (obrigatória para liberar alguém) e, se quiser, `CHAT_MODEL` e `CHAT_ALLOW_WRITES`.
 - **Chat com chave real (depende do dono):** criar a chave no console da Anthropic, colocar em `ANTHROPIC_API_KEY` e fazer uma conversa de teste (por exemplo "quanto tenho livre?"). É a primeira execução contra a API; se ela recusar o pedido, a tela mostra "A API não aceitou este pedido" e o log traz o status.
-- **Revisão:** os 5 commits do chat (`d94a3ec` a `15d3ae3`) ainda não revisados.
+- **Revisão:** ainda não revisados os 5 commits do chat (`d94a3ec` a `15d3ae3`) e os do cadastro e isolamento (`cd62c99`, `80a6b87`, `88b28ee`, `6e943b2`, `47a740d`). Foco pedido: isolamento (`80a6b87` e `47a740d`).
 - **`optionalMoney` (achado baixo do Antigravity):** `src/server/forms/fields.ts:31` troca `amount_too_large` por `invalid_amount` nos campos de valor pago e recebido do painel, e falta o teste. O MCP não é afetado. Correção de uma linha, igual à de `money`.
 - **Sem testes de componentes React:** a lógica está em funções puras testadas; a interface foi conferida manualmente no navegador.
 - **OAuth do MCP (bloqueado no dono):** confirmar a política de OAuth do conector do ChatGPT antes de implementar. Também é preciso decidir onde o app fica publicado (domínio HTTPS), porque o OAuth depende da URL pública.
@@ -297,19 +328,18 @@ Substitui a premissa de dono único. Esta seção é o desenho; o que foi de fat
 docker compose up -d          # Postgres 17 local (bancos finance e finance_test)
 cp .env.example .env          # ajustar DATABASE_URL, DATABASE_URL_TEST e AUTH_SECRET
 npx prisma migrate deploy     # aplica as migrações pendentes no banco de desenvolvimento (sem reset)
-OWNER_NAME=... OWNER_EMAIL=... OWNER_PASSWORD=... npm run seed:owner   # senha com 12+ caracteres
-npm run dev                   # http://localhost:3000
+npm run dev                   # http://localhost:3000; crie a conta em /signup
 ```
 
-Use `migrate deploy`, não `migrate dev`: algumas migrações têm SQL que o Prisma não expressa no schema (índices de expressão), e o `deploy` só aplica o que falta, sem banco sombra nem reset.
+Use `migrate deploy`, não `migrate dev`: algumas migrações têm SQL que o Prisma não expressa no schema (índices de expressão, a regra de faturas sem sobreposição, o gatilho do ledger), e o `deploy` só aplica o que falta, sem banco sombra nem reset.
 
 Conectar o MCP localmente (com `npm run dev` no ar):
 
 ```bash
-npm run token -- create "Claude Code"      # mostra o token uma única vez
+npm run token -- create <e-mail> "Claude Code"   # mostra o token uma única vez
 claude mcp add --transport http financeiro http://localhost:3000/api/mcp --header "Authorization: Bearer <token>"
-npm run token -- list                      # tokens existentes (sem segredo)
-npm run token -- revoke <id>               # revoga um token
+npm run token -- list <e-mail>                   # tokens da conta (sem segredo)
+npm run token -- revoke <e-mail> <id>            # revoga um token da conta
 ```
 
 Fora da máquina local, só com HTTPS (veja Pendências).
