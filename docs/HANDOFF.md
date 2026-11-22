@@ -3,12 +3,12 @@
 Redesenho do Controle-financeiro: painel financeiro pessoal conversacional (app web + MCP + chat), uso solo.
 Branch local: `feat/redesign-phase-0` (nada foi enviado a remoto).
 
-## Estado atual (17/11/2026)
+## Estado atual (22/11/2026)
 
-- **Trabalho parado por decisão do dono.** Concluídos: fase 0, domínio (1.1 a 1.9), banco e serviços (1.10 a 1.16), painel (1.17 a 1.22), MCP com token pessoal, limite de tentativas do login, painel no celular (cartões) e as correções de quatro revisões.
-- Último commit de código: `920b874`; último commit de documentação: este arquivo. Tudo é local; nada foi enviado a remoto.
-- 447 testes passando (Vitest, unitários e de integração), lint sem erros (1 aviso antigo em `src/components/ui/chart.tsx`), `tsc` e `npm run build` limpos.
-- Não feito, por depender do dono: OAuth do MCP, publicação, reset do Neon, `migrate deploy` no banco `finance` (agora são 4 migrações pendentes). Não começado: chat integrado.
+- **Trabalho parado por decisão do dono.** Concluídos: fase 0, domínio (1.1 a 1.9), banco e serviços (1.10 a 1.16), painel (1.17 a 1.22), MCP com token pessoal, limite de tentativas do login, painel no celular (cartões), as correções de quatro revisões e, em 22/11, os dois achados médios da revisão do Codex sobre o limite do login.
+- Último commit de código: `a753afd`; último commit de documentação: este arquivo. Tudo é local; nada foi enviado a remoto.
+- 452 testes passando (Vitest, unitários e de integração), lint sem erros (1 aviso antigo em `src/components/ui/chart.tsx`), `tsc` e `npm run build` limpos.
+- Não feito, por depender do dono: OAuth do MCP, publicação, reset do Neon e `migrate deploy` no Neon (falta a URL no ambiente do projeto). As 4 migrações pendentes foram aplicadas no `finance` local em 22/11. Não começado: chat integrado.
 
 ## O que foi feito
 
@@ -98,9 +98,12 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 - Cada tentativa é contada **antes** de conferir a senha, num único `INSERT … ON CONFLICT DO UPDATE` atômico: requisições em paralelo, em qualquer instância, não passam do limite (teste com 10 em paralelo).
 - Conta: 5 tentativas em 15 min, depois 15 min bloqueada. Endereço: 20 em 15 min, depois 1 h. Bloqueio não é estendido por novas tentativas; ao expirar, a contagem recomeça.
 - Tentativa bloqueada não roda o bcrypt. Login certo zera os dois contadores e apaga linhas paradas há mais de um dia.
-- O `authorize` lança `TooManyAttempts` (`code = "too_many_attempts"`); a tela de entrada mostra "Muitas tentativas de entrada. Aguarde alguns minutos e tente de novo."
-- IP: primeiro valor de `x-forwarded-for`, senão `x-real-ip`, senão `unknown`; limitado a 64 caracteres.
-- Verificado ponta a ponta com `next start` contra o `finance_test`: 5 senhas erradas vindas de 5 IPs diferentes bloqueiam a conta, e a senha certa passa a receber `code=too_many_attempts`.
+- Resposta do bloqueio e origem do IP foram alteradas em 22/11; ver o bloco seguinte.
+
+**Correções da revisão do Codex sobre o limite do login (22/11)**
+- `08e189b` — bloqueio indistinguível de senha errada: o `authorize` devolve `null` nos dois casos (`clientVisibleUser`), então o cliente recebe sempre `error=CredentialsSignin&code=credentials` e a tela mostra só "E-mail ou senha incorretos.". A classe `TooManyAttempts`, o código `too_many_attempts` e `src/lib/sign-in-codes.ts` foram removidos. O motivo vai só para o log (`reason: "ip_limit"` ou `"account_limit"`), sem e-mail nem endereço.
+- `a753afd` — `TRUSTED_PROXY_HOPS` (validada em `src/server/env.ts`, inteiro de 0 a 10, padrão 0) diz quantos proxies na frente do app escrevem o `x-forwarded-for`. Com 0 o cabeçalho é ignorado e todos os clientes usam a chave `ip:unknown`. Com N, vale a N-ésima entrada contando da direita, e só se for um IP válido (`node:net`); senão, `unknown`. O `x-real-ip` deixou de ser lido.
+- Verificado ponta a ponta com `next start` contra o `finance_test`, sem `TRUSTED_PROXY_HOPS`: 5 senhas erradas com `x-forwarded-for` forjado e diferente a cada vez criaram só as chaves `ip:unknown` e `account:…`; a 6ª tentativa foi recusada (log `account_limit`) e o corpo da resposta foi idêntico, byte a byte, ao da senha errada.
 
 **Painel no celular (`d783e4b`)**
 - Abaixo de `md` (768 px), as tabelas de despesas e entradas da fatura viram um cartão por lançamento, com o nome da coluna acima de cada valor (`data-label`). É a mesma marcação da tabela, só com CSS: o menu "Ações" existe uma vez por linha.
@@ -185,9 +188,14 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 | Login: conta com 5 tentativas/15 min e bloqueio de 15 min; endereço com 20/15 min e bloqueio de 1 h | Alguém que saiba o e-mail do dono pode bloquear o login dele por 15 min de cada vez (o MCP com token continua funcionando). Ajuste em `ACCOUNT_POLICY` e `IP_POLICY` |
 | Tentativa contada antes da senha (e zerada no sucesso), em vez de contar só as falhas | Nenhum; é o que impede requisições paralelas de passar do limite |
 | Tentativa vinda de endereço bloqueado não conta para a conta | Nenhum; um único cliente não bloqueia o dono mais rápido |
-| IP lido de `x-forwarded-for` (primeiro valor). Na Vercel o próprio proxy define o cabeçalho; sem proxy confiável ele pode ser forjado | Fora da Vercel, o limite por endereço pode ser contornado; o limite por conta continua valendo |
+| IP só é lido do `x-forwarded-for` com `TRUSTED_PROXY_HOPS` ≥ 1; o padrão 0 não confia em cabeçalho nenhum e põe todos os clientes na chave `ip:unknown` | Com 0, 20 tentativas de qualquer pessoa em 15 min bloqueiam o login de todos por 1 h (o MCP com token continua funcionando). Por isso a publicação precisa definir a variável; ver Pendências |
+| Não detectei a Vercel sozinho (`VERCEL=1`) para confiar no proxy dela: o pedido era não confiar por padrão | Se a variável for esquecida na publicação, vale o custo da linha acima |
+| `x-real-ip` não é mais lido, nem com proxy confiável | Proxy que só define `x-real-ip` cai em `ip:unknown`; configurar o proxy para escrever `x-forwarded-for` |
+| Entrada com porta (`1.2.3.4:5678`) ou que não seja IP é recusada e cai em `ip:unknown` | Proxy que anexa a porta precisaria de tratamento próprio |
+| IPv6 conta por endereço inteiro, não por prefixo /64 | Quem tem um bloco IPv6 troca de endereço e escapa do limite por endereço; o limite por conta continua valendo |
 | Horários do limite vêm do relógio da instância (`new Date()`), não do `now()` do banco, para os testes controlarem o tempo | Diferença de relógio entre instâncias muda o bloqueio em segundos; irrelevante |
-| Mensagem de bloqueio sem o tempo restante ("aguarde alguns minutos") | Mostrar os minutos exige passar o horário pelo código de erro |
+| Bloqueio sem mensagem própria: o dono bloqueado vê "E-mail ou senha incorretos." mesmo com a senha certa | Ele não sabe que precisa esperar (15 min pela conta, 1 h pelo endereço); o motivo aparece só no log. Uma mensagem única que cite a espera nos dois casos resolveria sem voltar a distinguir |
+| Tentativa bloqueada continua sem rodar o bcrypt, então responde mais rápido que senha errada | O tempo de resposta ainda revela o bloqueio, mas não se a conta existe (o limite vale para qualquer e-mail bem formado). Igualar o tempo custaria um bcrypt por tentativa bloqueada |
 | Linhas antigas do `LoginThrottle` são apagadas só depois de um login certo | Ataque com muitos e-mails cria linhas até o próximo login do dono; o limite por endereço reduz isso |
 | Mensagem genérica de erro do MCP: "Não foi possível concluir agora. Antes de repetir uma alteração, confira se ela já foi registrada (repetir com o mesmo operationId é seguro)." | Nenhum |
 | Revisão caiu do Codex (sem tokens até 17/11 01:59) para o Antigravity, em modo plano e sandbox | A lista (a)(b)(c) veio depois de uma revisão do Codex trazida pelo dono |
@@ -195,12 +203,12 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 ## Pendências
 
 - **Reset do Neon:** aguarda a `DATABASE_URL` do dono e a confirmação explícita dele. O `prisma migrate reset` é bloqueado quando rodado por agente de IA sem consentimento do dono. Tudo foi validado só no Postgres local.
-- **Migrações no banco de desenvolvimento local:** `category_name_ci`, `access_tokens`, `single_owner` e `login_throttle` foram aplicadas só no banco de teste (a suíte aplica sozinha). O dono roda `npx prisma migrate deploy` no `finance` quando quiser. Em 16/11 o `finance` tinha 1 usuário, então `single_owner` deve passar. **Sem `login_throttle` aplicada, o login do `npm run dev` falha** (a tabela não existe).
+- **Migrações no Neon:** o dono autorizou o `prisma migrate deploy`, mas o projeto não tem a URL do Neon (o `.env` só aponta para `localhost`). Falta colocar `DIRECT_URL` no ambiente. Antes de aplicar, decidir sobre o `DROP INDEX` da `category_name_ci` e conferir se há categorias que diferem só por maiúsculas ou mais de um `User`, que fariam a migração falhar. No `finance` local as 4 migrações foram aplicadas em 22/11 (backup em `~/Documents/backups/finance_pre-migrate_20261122-180149.dump`).
 - **`optionalMoney` (achado baixo do Antigravity):** `src/server/forms/fields.ts:31` troca `amount_too_large` por `invalid_amount` nos campos de valor pago e recebido do painel, e falta o teste. O MCP não é afetado. Correção de uma linha, igual à de `money`.
 - **Sem testes de componentes React:** a lógica está em funções puras testadas; a interface foi conferida manualmente no navegador.
-- **Revisão dos commits desta sessão** (`4dbfb0a` a `920b874`): ainda não revisados.
+- **Revisão:** `08e189b` e `a753afd` ainda não revisados.
 - **OAuth do MCP (bloqueado no dono):** confirmar a política de OAuth do conector do ChatGPT antes de implementar. Também é preciso decidir onde o app fica publicado (domínio HTTPS), porque o OAuth depende da URL pública.
-- **Publicação:** o endpoint MCP só deve ficar exposto com HTTPS. O limite de tentativas do login já existe; na Vercel o IP vem do proxy dela.
+- **Publicação:** o endpoint MCP só deve ficar exposto com HTTPS. **Definir `TRUSTED_PROXY_HOPS=1` na Vercel** (ou atrás de um único proxy reverso); sem isso todos os clientes dividem um só limite por endereço. Nunca definir com o app acessível direto, sem proxy.
 
 ## Próxima etapa
 
