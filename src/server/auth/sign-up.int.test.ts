@@ -5,8 +5,8 @@ import { loadPanel } from "@/server/panel";
 import { createCategory } from "@/server/services/categories";
 import { createTestPrisma, resetDatabase, testUserDb } from "@/server/testing/db";
 import { authorizeSignIn } from "./authorize-sign-in";
-import { UNKNOWN_CLIENT } from "./client-ip";
-import { SIGN_UP_ACCOUNT_POLICY, SIGN_UP_IP_POLICY, SIGN_UP_UNKNOWN_ADDRESS_POLICY, signUp } from "./sign-up";
+import { UNKNOWN_CLIENT, resetUnknownAddressWarning } from "./client-ip";
+import { SIGN_UP_ACCOUNT_POLICY, SIGN_UP_IP_POLICY, signUp } from "./sign-up";
 
 const prisma = createTestPrisma();
 const NOW = new Date("2026-11-22T12:00:00.000Z");
@@ -93,20 +93,31 @@ describe("signUp", () => {
     expect(await prisma.user.count({ where: { email: "elsewhere@example.com" } })).toBe(1);
   }, SLOW);
 
-  it("does not close sign-up to everybody after a handful of requests from unknown addresses", async () => {
-    for (let i = 0; i <= SIGN_UP_IP_POLICY.limit; i++) await signUp(prisma, { ...ANA, email: `user${i}@example.com` }, UNKNOWN_CLIENT, NOW);
+  describe("with an unknown address (no trusted proxy)", () => {
+    beforeEach(() => resetUnknownAddressWarning());
 
-    expect(await prisma.user.count()).toBe(SIGN_UP_IP_POLICY.limit + 1);
-    const shared = await prisma.loginThrottle.findUniqueOrThrow({ where: { key: "signup-ip:unknown" } });
-    expect(shared).toMatchObject({ attempts: SIGN_UP_IP_POLICY.limit + 1, lockedUntil: null });
-    expect(SIGN_UP_UNKNOWN_ADDRESS_POLICY.limit).toBeGreaterThanOrEqual(20 * SIGN_UP_IP_POLICY.limit);
-  }, SLOW);
+    it("cannot be closed to everybody: no number of requests from unknown addresses stops a new e-mail from signing up", async () => {
+      await prisma.loginThrottle.create({ data: { key: "signup-ip:unknown", attempts: 10_000, windowStart: NOW, lockedUntil: new Date(NOW.getTime() + 3_600_000) } });
+      for (let i = 0; i <= SIGN_UP_IP_POLICY.limit; i++) await signUp(prisma, { ...ANA, email: `user${i}@example.com` }, UNKNOWN_CLIENT, NOW);
 
-  it("still has a ceiling for unknown addresses all together", async () => {
-    await prisma.loginThrottle.create({ data: { key: "signup-ip:unknown", attempts: SIGN_UP_UNKNOWN_ADDRESS_POLICY.limit, windowStart: NOW } });
+      expect(await prisma.user.count()).toBe(SIGN_UP_IP_POLICY.limit + 1);
+      // Nothing is counted under the shared key.
+      expect((await prisma.loginThrottle.findUniqueOrThrow({ where: { key: "signup-ip:unknown" } })).attempts).toBe(10_000);
+    }, SLOW);
 
-    expect(await signUp(prisma, ANA, UNKNOWN_CLIENT, NOW)).toEqual(ACCEPTED);
-    expect(await prisma.user.count()).toBe(0);
+    it("still limits the attempts for one e-mail", async () => {
+      for (let i = 0; i <= SIGN_UP_ACCOUNT_POLICY.limit; i++) await signUp(prisma, ANA, UNKNOWN_CLIENT, NOW);
+      const row = await prisma.loginThrottle.findUniqueOrThrow({ where: { key: "signup-account:ana@example.com" } });
+      expect(row.lockedUntil).not.toBeNull();
+      expect(await prisma.user.count()).toBe(1);
+    }, SLOW);
+
+    it("says so in the log once", async () => {
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+      await signUp(prisma, ANA, UNKNOWN_CLIENT, NOW);
+      await signUp(prisma, { ...ANA, email: "bia@example.com" }, UNKNOWN_CLIENT, NOW);
+      expect(warn.mock.calls).toEqual([["Client address unknown: per-address limits are relaxed. Behind a proxy, set TRUSTED_PROXY_HOPS."]]);
+    });
   });
 
   it("limits the attempts for one e-mail across addresses", async () => {

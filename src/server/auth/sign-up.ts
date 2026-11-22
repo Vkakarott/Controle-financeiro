@@ -16,10 +16,6 @@ const HOUR = 60 * 60 * 1000;
 // Separate keys from the sign-in limits, so signing up never locks anybody's sign-in.
 export const SIGN_UP_IP_POLICY: ThrottlePolicy = { limit: 5, windowMs: HOUR, lockMs: HOUR };
 export const SIGN_UP_ACCOUNT_POLICY: ThrottlePolicy = { limit: 3, windowMs: HOUR, lockMs: HOUR };
-// Every visitor without a known address shares one counter. It cannot be as strict as a real
-// address (five sign-ups would close the door to everybody), nor absent (accounts could be created
-// without bound), so it is a much higher ceiling for all of them together.
-export const SIGN_UP_UNKNOWN_ADDRESS_POLICY: ThrottlePolicy = { limit: 100, windowMs: HOUR, lockMs: HOUR };
 
 const signUpSchema = z.object({
   name: z.string().trim().min(1, "Informe seu nome.").max(100, "O nome pode ter até 100 caracteres."),
@@ -42,17 +38,25 @@ function invalid(error: z.ZodError): SignUpOutcome {
   return { status: "invalid", message: issue?.path[0] === "email" ? "E-mail inválido." : (issue?.message ?? "Dados inválidos.") };
 }
 
+// An unknown address is shared by every visitor: any counter on it, however high, is a door one
+// person can close for everybody. So it is not counted at all, and the log says so.
+async function addressAllows(db: PrismaClient, ip: string, now: Date): Promise<boolean> {
+  if (ip === UNKNOWN_CLIENT) {
+    warnUnknownAddress(logger);
+    return true;
+  }
+  return (await registerAttempt(db, `signup-ip:${ip}`, SIGN_UP_IP_POLICY, now)).allowed;
+}
+
 // Both counters always count, so an attempt costs the same whichever one refuses it.
 async function admitted(db: PrismaClient, ip: string, email: string, now: Date): Promise<boolean> {
-  const unknown = ip === UNKNOWN_CLIENT;
-  if (unknown) warnUnknownAddress(logger);
-  const byAddress = await registerAttempt(db, `signup-ip:${ip}`, unknown ? SIGN_UP_UNKNOWN_ADDRESS_POLICY : SIGN_UP_IP_POLICY, now);
+  const byAddress = await addressAllows(db, ip, now);
   const byAccount = await registerAttempt(db, `signup-account:${email}`, SIGN_UP_ACCOUNT_POLICY, now);
-  return byAddress.allowed && byAccount.allowed;
+  return byAddress && byAccount.allowed;
 }
 
 /**
- * Public sign-up. A well-formed request always gets "accepted" after the same work (two counters,
+ * Public sign-up. A well-formed request always gets "accepted" after the same work (the counters and
  * one bcrypt hash): the response and its timing do not say whether the e-mail already had an
  * account or whether the limit refused the request. The account is created by a single
  * insert-or-nothing statement, so an existing account is never touched.
