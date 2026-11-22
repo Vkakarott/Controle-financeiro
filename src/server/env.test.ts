@@ -36,4 +36,20 @@ describe("parseEnv", () => {
       expect(() => parseEnv({ ...valid, TRUSTED_PROXY_HOPS: value })).toThrow(/TRUSTED_PROXY_HOPS/);
     }
   });
+
+  it("leaves the chat off, read-only and on the default model unless configured", () => {
+    const env = parseEnv({ ...valid, ANTHROPIC_API_KEY: "", CHAT_MODEL: " ", CHAT_ALLOW_WRITES: "" });
+    expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(env.CHAT_MODEL).toBe("claude-opus-5-5");
+    expect(env.CHAT_ALLOW_WRITES).toBe(false);
+  });
+
+  it("reads the chat settings", () => {
+    const env = parseEnv({ ...valid, ANTHROPIC_API_KEY: " key ", CHAT_MODEL: "claude-haiku-5-5", CHAT_ALLOW_WRITES: "true" });
+    expect(env).toMatchObject({ ANTHROPIC_API_KEY: "key", CHAT_MODEL: "claude-haiku-5-5", CHAT_ALLOW_WRITES: true });
+  });
+
+  it("rejects a write switch that is not true or false", () => {
+    expect(() => parseEnv({ ...valid, CHAT_ALLOW_WRITES: "yes" })).toThrow(/CHAT_ALLOW_WRITES/);
+  });
 });

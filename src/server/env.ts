@@ -1,5 +1,10 @@
 import { z } from "zod";
 
+// "VAR=" in a .env file arrives as an empty string; for optional settings that means "not set".
+const blankAsUnset = (value: unknown): unknown => (typeof value === "string" && value.trim() === "" ? undefined : value);
+
+export const DEFAULT_CHAT_MODEL = "claude-opus-5-5";
+
 const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
   DIRECT_URL: z.string().min(1).optional(),
@@ -8,6 +13,11 @@ const envSchema = z.object({
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
   // Proxies in front of the app whose x-forwarded-for entries can be trusted. 0 trusts none.
   TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
+  // Integrated chat. Without the key the chat page explains that it is unavailable.
+  ANTHROPIC_API_KEY: z.preprocess(blankAsUnset, z.string().trim().optional()),
+  CHAT_MODEL: z.preprocess(blankAsUnset, z.string().trim().default(DEFAULT_CHAT_MODEL)),
+  // Off: the chat only reads. On: it may also create and edit entries (never pay, receive or delete).
+  CHAT_ALLOW_WRITES: z.preprocess(blankAsUnset, z.enum(["true", "false"]).default("false")).transform((value) => value === "true"),
 });
 
 export type Env = z.infer<typeof envSchema>;
