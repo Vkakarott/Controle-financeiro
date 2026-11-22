@@ -144,6 +144,38 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 - (c) `920b874`: teste de escrita que falha dentro da transação: nada gravado (nem despesa nem evento do ledger), erro no log e resposta sem detalhe interno.
 - O Codex ficou sem tokens no começo da revisão; ela caiu para o Antigravity (só leitura), que confirmou a solidez geral e apontou quatro achados baixos. Dois eram deste arquivo e foram corrigidos aqui (cabeçalho da seção do MCP e `setOpeningBalance` na decisão sobre `today`). Os outros dois estão nas pendências (`optionalMoney`).
 
+## Desenho: cadastro público e vários usuários (pedido do dono em 22/11)
+
+Substitui a premissa de dono único. Esta seção é o desenho; o que foi de fato implementado está em "O que foi feito".
+
+**Cadastro (`/signup`)**
+- Campos: nome, e-mail e senha de 12 a 72 caracteres (72 bytes é o limite do bcrypt). Mesmo hash do login (bcrypt, custo 12) e mesma normalização de e-mail (sem espaços, minúsculas); e-mail único.
+- Sem enumeração no cadastro: e-mail novo e e-mail já cadastrado recebem a mesma resposta ("Se os dados estiverem certos, a conta foi criada. Entre com seu e-mail e senha.") e pagam o mesmo bcrypt. O cadastro não inicia sessão.
+- Limites reutilizando `LoginThrottle` e `TRUSTED_PROXY_HOPS`, com chaves próprias (`signup-ip:<endereço>` e `signup-account:<e-mail>`), para não misturar com as do login. Cadastro recusado pelo limite responde igual ao aceito.
+- **Limite conhecido:** sem verificação de e-mail, quem cadastra um e-mail e depois tenta entrar com a senha escolhida descobre se o e-mail já existia (entra, ou não entra). Só a verificação de e-mail fecha isso.
+- **Verificação de e-mail e recuperação de senha: não entram.** Nenhum provedor de e-mail está documentado no projeto. Ficam como pendência explícita.
+
+**Isolamento de dados (ponto crítico)**
+- Toda tabela de domínio ganha `userId` (obrigatório, com chave estrangeira para `User`): `Settings`, `Category`, `Invoice`, `RecurringTemplate`, `InstallmentPlan`, `Expense`, `Income`, `Reservation`, `BalanceAdjustment`, `LedgerEvent` e `AccessToken`. `LoginThrottle` não é dado de usuário.
+- Três camadas, da mais próxima do código para a mais próxima do banco:
+  1. **Cliente com escopo** (`forUser(prisma, userId)`): uma extensão do Prisma acrescenta `userId` a toda leitura, alteração e exclusão dessas tabelas e grava `userId` em toda criação. Os serviços só aceitam esse cliente (o tipo é diferente do cliente comum), então não dá para chamar um serviço sem usuário.
+  2. **Sem valor padrão útil:** uma criação feita fora do cliente com escopo viola a chave estrangeira e falha.
+  3. **Chaves estrangeiras compostas** (`userId` + id) entre as tabelas de domínio, só em SQL: o banco recusa uma despesa de um usuário apontando para categoria, fatura, recorrência ou parcelamento de outro, e uma reserva apontando para despesa de outro.
+- Unicidades passam a ser por usuário: nome de categoria (`userId`, `lower(name)`), início de fatura (`userId`, `periodStart`), chave de idempotência (`userId`, `idempotencyKey`) e `Settings` (uma linha por usuário).
+- A fila de comandos (advisory lock) passa a ser por usuário: um usuário não espera o outro.
+- Páginas e ações usam o usuário da sessão; o MCP usa o usuário dono do token; o chat usa o usuário da sessão.
+- Row Level Security do Postgres não entra: exigiria um papel de banco sem posse das tabelas e uma variável de sessão em toda transação. Fica como reforço possível.
+
+**Migração**
+- Remove `User_single_owner_key`, cria `userId` nas tabelas, preenche com o único usuário existente, torna obrigatório e cria chaves e índices. Nenhuma linha é apagada.
+- Se houver dados e nenhum usuário, ou dados e mais de um usuário, a migração para com erro em vez de adivinhar o dono.
+- Aplicada só no banco de teste local; **não** no `finance` do dono nem na Neon.
+
+**Consequências que mudam o que já existia**
+- `seed:owner` deixa de ser necessário (o cadastro cria usuários).
+- Tokens do MCP passam a pertencer a um usuário: `npm run token -- create <e-mail> "<nome>"`.
+- Chat: com cadastro aberto, a chave `ANTHROPIC_API_KEY` do dono pagaria as conversas de qualquer pessoa cadastrada. O chat passa a exigir também que o e-mail do usuário esteja em `CHAT_ALLOWED_EMAILS`.
+
 ## Decisões aprovadas
 
 - **Faturas sobrepostas:** toda entrada, despesa e reserva tem `invoiceId` explícito; a atribuição não depende só da data. Saldo por fatura usa esse campo.
