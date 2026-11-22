@@ -1,16 +1,11 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { PrismaClient } from "@/generated/prisma/client";
-import { createMcpServer } from "./server";
+import { connectInMemory } from "./in-memory";
 
 // A real MCP client talking to the server in memory, for tests.
-export async function connectTestClient(db: PrismaClient, today: string): Promise<Client> {
-  const server = createMcpServer({ db, today: () => today });
-  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: "test", version: "1.0.0" });
-  await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
-  return client;
+export function connectTestClient(db: PrismaClient, today: string): Promise<Client> {
+  return connectInMemory({ db, today: () => today }, "test");
 }
 
 export interface ToolAnswer {
