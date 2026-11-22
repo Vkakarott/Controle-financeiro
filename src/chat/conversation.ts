@@ -41,19 +41,7 @@ function overBudget(toolbox: ChatToolbox, name: string, budget: Budget): string 
   return null;
 }
 
-export type StopReason = "refusal" | "cut_off" | "too_many_steps" | "no_answer" | "out_of_tokens";
-
-/** Records the tokens one model call cost and says whether the user may keep spending. */
-export type Meter = (tokens: number) => Promise<boolean>;
-
-const unmetered: Meter = async () => true;
-
-// Everything the call was billed for: input (cached or not) and output.
-export function tokensOf(reply: Reply): number {
-  const usage = reply.usage;
-  if (!usage) return 0;
-  return usage.input_tokens + usage.output_tokens + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0);
-}
+export type StopReason = "refusal" | "cut_off" | "too_many_steps" | "no_answer";
 
 // `proposals` are the changes the model asked for; none of them has been written.
 export type TurnResult =
@@ -101,20 +89,16 @@ async function runTools(toolbox: ChatToolbox, reply: Reply, progress: Progress):
 
 /**
  * Answers the user's last message: asks the model, runs the tools it requests and feeds the
- * results back, until it answers in text, the call limit is reached or the user's token budget
- * runs out.
+ * results back, until it answers in text or the call limit is reached.
  */
-export async function runChatTurn(model: ChatModel, toolbox: ChatToolbox, system: string, history: ChatTurn[], meter: Meter = unmetered): Promise<TurnResult> {
+export async function runChatTurn(model: ChatModel, toolbox: ChatToolbox, system: string, history: ChatTurn[]): Promise<TurnResult> {
   const messages = history.map(toMessage);
   const progress: Progress = { budget: { calls: 0, writes: 0 }, toolsUsed: [], proposals: [] };
   const { toolsUsed } = progress;
 
   for (let call = 0; call < MAX_MODEL_CALLS; call++) {
     const reply = await model.respond({ system, tools: toolbox.definitions, messages });
-    const mayContinue = await meter(tokensOf(reply));
     if (reply.stop_reason !== "tool_use") return finish(reply, progress);
-    // The answer just paid for is still used; what stops is asking the model again.
-    if (!mayContinue) return { status: "stopped", reason: "out_of_tokens", toolsUsed };
 
     messages.push({ role: "assistant", content: reply.content });
     messages.push({ role: "user", content: await runTools(toolbox, reply, progress) });

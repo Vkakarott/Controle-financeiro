@@ -7,7 +7,6 @@ export const STOP_MESSAGES: Record<StopReason, string> = {
   cut_off: "A resposta ficou longa demais e foi interrompida. Peça algo mais específico.",
   too_many_steps: "Não consegui concluir em poucos passos. Divida o pedido em partes menores e confira no painel se algo já foi gravado.",
   no_answer: "O modelo não devolveu uma resposta. Tente de novo.",
-  out_of_tokens: "Você atingiu o limite diário de uso do chat no meio desta resposta. Ele volta amanhã; confira no painel se algo já foi gravado.",
 };
 
 /** A message for the owner about a failed call to the Claude API. Never includes the error text. */

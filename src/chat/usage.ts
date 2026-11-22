@@ -12,6 +12,9 @@ export const USAGE_MESSAGES: Record<Exclude<Admission, "ok">, string> = {
   out_of_tokens: "Você atingiu o limite diário de uso do chat. Ele volta amanhã.",
 };
 
+// When the day runs out between two model calls of the same message.
+export const OUT_OF_TOKENS_MIDWAY_MESSAGE = "Você atingiu o limite diário de uso do chat no meio desta resposta, que ficou incompleta. Ele volta amanhã.";
+
 // Periods are UTC: "h:2026-11-22T18" and "d:2026-11-22".
 export const hourOf = (now: Date): string => `h:${now.toISOString().slice(0, 13)}`;
 export const dayOf = (now: Date): string => `d:${now.toISOString().slice(0, 10)}`;
@@ -52,13 +55,32 @@ export async function admitMessage(db: UserDb, limits: UsageLimits, now: Date): 
   return "ok";
 }
 
-/** Adds tokens to the user's day, atomically, and returns the day's total. */
-export async function recordTokens(db: UserDb, tokens: number, now: Date): Promise<number> {
-  const amount = Math.max(0, Math.round(tokens));
+/**
+ * Sets `amount` tokens aside in the user's day, only if the day's total stays within `limit`. One
+ * atomic statement: requests running in parallel, on any number of instances, cannot reserve more
+ * than the limit between them. Nothing is reserved when it does not fit.
+ */
+export async function reserveTokens(db: UserDb, amount: number, limit: number, now: Date): Promise<boolean> {
+  const tokens = Math.max(0, Math.ceil(amount));
+  if (tokens > limit) return false;
   const rows = await db.$queryRaw<{ tokens: number }[]>`
     INSERT INTO "ChatUsage" AS u ("userId", "period", "messages", "tokens")
-    VALUES (${db.$userId}, ${dayOf(now)}, 0, ${amount})
-    ON CONFLICT ("userId", "period") DO UPDATE SET "tokens" = u."tokens" + ${amount}
+    VALUES (${db.$userId}, ${dayOf(now)}, 0, ${tokens})
+    ON CONFLICT ("userId", "period") DO UPDATE SET "tokens" = u."tokens" + ${tokens}
+      WHERE u."tokens" + ${tokens} <= ${limit}
     RETURNING "tokens"`;
-  return rows[0]?.tokens ?? amount;
+  return rows.length > 0;
+}
+
+/**
+ * Replaces a reservation with what the call really cost: the difference goes back to the user's
+ * day (or is added, if the call cost more than was set aside). `reservedAt` is the moment of the
+ * reservation, so the correction lands on the same day.
+ */
+export async function settleTokens(db: UserDb, reserved: number, actual: number, reservedAt: Date): Promise<void> {
+  const delta = Math.round(actual) - Math.max(0, Math.ceil(reserved));
+  if (delta === 0) return;
+  await db.$executeRaw`
+    UPDATE "ChatUsage" SET "tokens" = GREATEST(0, "tokens" + ${delta})
+    WHERE "userId" = ${db.$userId} AND "period" = ${dayOf(reservedAt)}`;
 }

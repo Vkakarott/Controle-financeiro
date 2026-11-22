@@ -7,7 +7,8 @@ import { parseHistory, signReply, type ChatTurn } from "./history";
 import { chatSystemPrompt } from "./prompt";
 import { signProposal, verifyProposal, type SignedProposal } from "./proposals";
 import { openChatToolbox } from "./toolbox";
-import { USAGE_MESSAGES, admitMessage, recordTokens } from "./usage";
+import { BudgetExhausted, meteredModel } from "./metering";
+import { OUT_OF_TOKENS_MIDWAY_MESSAGE, USAGE_MESSAGES, admitMessage } from "./usage";
 
 // `proposals` are changes the model asked for. None was written: each one waits for the user to
 // confirm it with its token (confirmProposal).
@@ -26,8 +27,8 @@ export interface AnswerDeps extends McpDeps {
 async function converse(deps: AnswerDeps, config: EnabledChatConfig, history: ChatTurn[]): Promise<TurnResult> {
   const toolbox = await openChatToolbox(deps, config.allowWrites);
   try {
-    const meter = async (tokens: number): Promise<boolean> => (await recordTokens(deps.db, tokens, deps.now())) < config.limits.tokensPerDay;
-    return await runChatTurn(deps.model(config), toolbox, chatSystemPrompt(deps.today(), config.allowWrites), history, meter);
+    const budget = { db: deps.db, tokensPerDay: config.limits.tokensPerDay, maxOutputTokens: config.maxOutputTokens, now: deps.now };
+    return await runChatTurn(meteredModel(deps.model(config), budget), toolbox, chatSystemPrompt(deps.today(), config.allowWrites), history);
   } finally {
     await toolbox.close();
   }
@@ -36,7 +37,8 @@ async function converse(deps: AnswerDeps, config: EnabledChatConfig, history: Ch
 /**
  * Answers the user's last message. Every failure comes back as a sentence for the user; the log
  * gets the tools used and the kind of failure, never the conversation or the API key. A message
- * beyond the user's hourly or daily limit is refused before the model is called. The model never
+ * beyond the user's hourly or daily limit is refused before the model is called, and every model
+ * call has its worst-case cost reserved in the user's day before it is made (metering.ts). The model never
  * writes: a change it asks for comes back as a signed proposal.
  */
 export async function answerChat(deps: AnswerDeps, input: unknown): Promise<ChatAnswer> {
@@ -53,6 +55,7 @@ export async function answerChat(deps: AnswerDeps, input: unknown): Promise<Chat
     const proposals = result.proposals.map((proposal) => signProposal(deps.secret, deps.db.$userId, proposal, deps.now()));
     return { ok: true, reply: result.reply, signature: signReply(deps.secret, deps.db.$userId, history.value, result.reply), proposals };
   } catch (error) {
+    if (error instanceof BudgetExhausted) return { ok: false, message: error.callsMade === 0 ? USAGE_MESSAGES.out_of_tokens : OUT_OF_TOKENS_MIDWAY_MESSAGE };
     logger.error(errorSummary(error), "chat turn failed");
     return { ok: false, message: apiErrorMessage(error) };
   }
