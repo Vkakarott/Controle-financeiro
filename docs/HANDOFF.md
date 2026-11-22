@@ -5,10 +5,11 @@ Branch local: `feat/redesign-phase-0` (nada foi enviado a remoto).
 
 ## Estado atual (22/11/2026)
 
-- **Trabalho parado por decisão do dono.** Concluídos: fase 0, domínio (1.1 a 1.9), banco e serviços (1.10 a 1.16), painel (1.17 a 1.22), MCP com token pessoal, limite de tentativas do login, painel no celular (cartões), as correções de quatro revisões e, em 22/11, os dois achados médios da revisão do Codex sobre o limite do login.
+- **Trabalho parado por decisão do dono.** Concluídos: fase 0, domínio (1.1 a 1.9), banco e serviços (1.10 a 1.16), painel (1.17 a 1.22), MCP com token pessoal, limite de tentativas do login, painel no celular (cartões), as correções de quatro revisões e, em 22/11, as três rodadas da revisão do Codex sobre o limite do login (terminadas em GO) e o banco de produção na Neon.
 - Último commit de código: `7ab32f6`; último commit de documentação: este arquivo. Tudo é local; nada foi enviado a remoto.
 - 454 testes passando (Vitest, unitários e de integração), lint sem erros (1 aviso antigo em `src/components/ui/chart.tsx`), `tsc` e `npm run build` limpos.
-- Não feito, por depender do dono: OAuth do MCP, publicação, reset do Neon e `migrate deploy` no Neon (falta a URL no ambiente do projeto). As 4 migrações pendentes foram aplicadas no `finance` local em 22/11. Não começado: chat integrado.
+- Banco de produção: projeto Neon `controle-financeiro` criado em 22/11, com as 6 migrações aplicadas e o schema em dia. O `finance` local também está em dia.
+- Não feito, por depender do dono: OAuth do MCP, publicação (domínio HTTPS) e `seed:owner` na Neon. Não começado: chat integrado.
 
 ## O que foi feito
 
@@ -108,6 +109,18 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 **Rodada 2 da revisão do Codex sobre o limite do login (22/11)**
 - `4589eec` — custo igual: a tentativa bloqueada (por conta ou por endereço) agora faz a mesma consulta do usuário e o mesmo `bcrypt.compare` de uma senha errada, e descarta o resultado; continua recusada. Teste com spy no `bcrypt.compare`.
 - `7ab32f6` — log único: toda recusa (senha errada, entrada malformada, limite por conta ou por endereço) grava só `Sign-in refused`, sem campos. O `verifyCredentials` não registra mais nada. Não há contador de bloqueios.
+
+**Rodada 3 da revisão do Codex sobre o limite do login (22/11)**
+- GO, informado pelo dono, sobre o HEAD `1f37dfe`. Cobre os commits da rodada 2: `4589eec` (custo igual no bloqueio), `7ab32f6` (log único) e `1f37dfe` (este arquivo).
+- Histórico: a rodada 1 apontou os dois achados médios corrigidos em `08e189b` e `a753afd`; a rodada 2 deu NO-GO em `67c8ff1` pelos achados de timing e de logs.
+
+**Banco de produção na Neon (22/11)**
+- Projeto Neon novo `controle-financeiro`, id `wild-dew-63561159`: organização "Vitor", região `aws-us-east-1`, Postgres 17, plano free. Criado pelo MCP da Neon.
+- Conferido vazio antes de aplicar. `npx prisma migrate deploy` aplicou as 6 migrações; `migrate status` responde "Database schema is up to date!". Não houve reset, `db push` nem seed. A tabela `User` está vazia.
+- **O outro projeto Neon da conta é do app de transcrição e não deve ser usado por este projeto.** Em 22/11 o `.env.neon` apontava para ele por engano; só houve leitura (status e contagem de tabelas) e nada foi aplicado lá.
+- A URL de conexão fica só em `.env.neon`, na raiz, coberto pelo `.gitignore` (`.env*`). Não registrar URL, host nem senha neste arquivo.
+- O `prisma migrate` deve usar a conexão direta (sem `-pooler` no host), via `DIRECT_URL`; a `DATABASE_URL` do app pode ser a pooled. No `.env.neon` está só a pooled; o deploy de 22/11 derivou a direta na hora.
+- No `finance` local, as 4 migrações que faltavam foram aplicadas em 22/11, com backup prévio em `~/Documents/backups/finance_pre-migrate_20261122-180149.dump`.
 
 **Painel no celular (`d783e4b`)**
 - Abaixo de `md` (768 px), as tabelas de despesas e entradas da fatura viram um cartão por lançamento, com o nome da coluna acima de cada valor (`data-label`). É a mesma marcação da tabela, só com CSS: o menu "Ações" existe uma vez por linha.
@@ -209,11 +222,11 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 
 ## Pendências
 
-- **Reset do Neon:** aguarda a `DATABASE_URL` do dono e a confirmação explícita dele. O `prisma migrate reset` é bloqueado quando rodado por agente de IA sem consentimento do dono. Tudo foi validado só no Postgres local.
-- **Migrações no Neon:** o dono autorizou o `prisma migrate deploy`, mas o projeto não tem a URL do Neon (o `.env` só aponta para `localhost`). Falta colocar `DIRECT_URL` no ambiente. Antes de aplicar, decidir sobre o `DROP INDEX` da `category_name_ci` e conferir se há categorias que diferem só por maiúsculas ou mais de um `User`, que fariam a migração falhar. No `finance` local as 4 migrações foram aplicadas em 22/11 (backup em `~/Documents/backups/finance_pre-migrate_20261122-180149.dump`).
+- **`seed:owner` na Neon (depende do dono):** sem o dono cadastrado no banco de produção, o login não funciona. Rodar `npm run seed:owner` apontando para o projeto `controle-financeiro`, com nome, e-mail e senha definidos pelo dono.
+- **Senha do role da Neon (se o dono quiser):** a URL de conexão passou pelo histórico da sessão do agente em 22/11. Para invalidá-la, redefinir a senha do role no console da Neon e atualizar o `.env.neon`.
+- **Variáveis na publicação:** `DATABASE_URL` (pooled), `DIRECT_URL` (direta, sem `-pooler`), `AUTH_SECRET` e `TRUSTED_PROXY_HOPS=1`.
 - **`optionalMoney` (achado baixo do Antigravity):** `src/server/forms/fields.ts:31` troca `amount_too_large` por `invalid_amount` nos campos de valor pago e recebido do painel, e falta o teste. O MCP não é afetado. Correção de uma linha, igual à de `money`.
 - **Sem testes de componentes React:** a lógica está em funções puras testadas; a interface foi conferida manualmente no navegador.
-- **Revisão:** `4589eec` e `7ab32f6` (rodada 2) ainda não revisados.
 - **OAuth do MCP (bloqueado no dono):** confirmar a política de OAuth do conector do ChatGPT antes de implementar. Também é preciso decidir onde o app fica publicado (domínio HTTPS), porque o OAuth depende da URL pública.
 - **Publicação:** o endpoint MCP só deve ficar exposto com HTTPS. **Definir `TRUSTED_PROXY_HOPS=1` na Vercel** (ou atrás de um único proxy reverso); sem isso todos os clientes dividem um só limite por endereço. Nunca definir com o app acessível direto, sem proxy.
 
