@@ -11,8 +11,9 @@ describe("decideAccess", () => {
     expect(decideAccess("/api/changes", false)).toBe("unauthorized");
   });
 
-  it("lets anonymous visitors reach sign-in and the auth endpoints", () => {
+  it("lets anonymous visitors reach sign-in, sign-up and the auth endpoints", () => {
     expect(decideAccess("/signin", false)).toBe("allow");
+    expect(decideAccess("/signup", false)).toBe("allow");
     expect(decideAccess("/api/auth/callback/credentials", false)).toBe("allow");
   });
 
@@ -25,10 +26,14 @@ describe("decideAccess", () => {
   it("does not treat look-alike paths as public", () => {
     expect(decideAccess("/api/authx", false)).toBe("unauthorized");
     expect(decideAccess("/signin-admin", false)).toBe("redirect-signin");
+    expect(decideAccess("/signup/extra", false)).toBe("redirect-signin");
+    expect(decideAccess("/signupx", false)).toBe("redirect-signin");
+    expect(decideAccess("/api/signup", false)).toBe("unauthorized");
   });
 
-  it("sends signed-in users away from sign-in and allows everything else", () => {
+  it("sends signed-in users away from sign-in and sign-up and allows everything else", () => {
     expect(decideAccess("/signin", true)).toBe("redirect-home");
+    expect(decideAccess("/signup", true)).toBe("redirect-home");
     expect(decideAccess("/", true)).toBe("allow");
     expect(decideAccess("/api/changes", true)).toBe("allow");
   });
