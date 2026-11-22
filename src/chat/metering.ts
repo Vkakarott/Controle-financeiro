@@ -36,9 +36,12 @@ export function reservationFor(request: ModelRequest, maxOutputTokens: number): 
   return Buffer.byteLength(JSON.stringify([request.system, request.tools, request.messages]), "utf8") + FRAMING_ALLOWANCE + maxOutputTokens;
 }
 
-// An HTTP error answer means the API refused the request and generated nothing. Anything else (a
-// timeout, a dropped connection) may have been billed, so the reservation is kept.
-const refusedByApi = (error: unknown): boolean => error instanceof Anthropic.APIError && typeof error.status === "number";
+// Whether a failed call may have been billed. Only a call that was sent and got no answer in time
+// (or was aborted while waiting) is in doubt: the API may have finished it. Everything else was not
+// billed: an HTTP error answer, a connection that could not be made or broke, an error of our own.
+function mayHaveBeenBilled(error: unknown): boolean {
+  return error instanceof Anthropic.APIConnectionTimeoutError || error instanceof Anthropic.APIUserAbortError;
+}
 
 export interface Budget {
   db: UserDb;
@@ -49,28 +52,33 @@ export interface Budget {
 
 /**
  * Wraps the model so that no call reaches the API without its worst-case cost reserved in the
- * user's day first. After the call the reservation is replaced by the real cost.
+ * user's day first. When the call ends, the reservation is replaced by the real cost.
  */
 export function meteredModel(model: ChatModel, budget: Budget): ChatModel {
   let callsMade = 0;
   return {
     async respond(request) {
       const reserved = reservationFor(request, budget.maxOutputTokens);
-      const reservedAt = budget.now();
-      if (!(await reserveTokens(budget.db, reserved, budget.tokensPerDay, reservedAt))) throw new BudgetExhausted(callsMade);
+      const hold = await reserveTokens(budget.db, reserved, budget.tokensPerDay, budget.now());
+      if (!hold) throw new BudgetExhausted(callsMade);
       try {
         const reply = await model.respond(request);
         callsMade += 1;
-        const actual = tokensOf(reply);
-        // Should not happen (the reservation is an upper bound). If it does, the excess is recorded
-        // in full and the log says so; see settleTokens for what that means for the limit.
-        if (actual > reserved) logger.warn({ excess: actual - reserved }, "chat call cost more than its reservation");
-        await settleTokens(budget.db, reserved, actual, reservedAt);
+        await settle(budget, hold, reserved, tokensOf(reply));
         return reply;
       } catch (error) {
-        if (refusedByApi(error)) await settleTokens(budget.db, reserved, 0, reservedAt);
+        // A call that was not billed gives its reservation back at once. One in doubt keeps it, but
+        // only until it expires (HOLD_TTL_MS), not for the rest of the day.
+        if (!mayHaveBeenBilled(error)) await settleTokens(budget.db, hold, 0, budget.now());
         throw error;
       }
     },
   };
+}
+
+async function settle(budget: Budget, hold: string, reserved: number, actual: number): Promise<void> {
+  // Should not happen (the reservation is an upper bound). If it does, the excess is recorded in
+  // full and the log says so; see settleTokens for what that means for the limit.
+  if (actual > reserved) logger.warn({ excess: actual - reserved }, "chat call cost more than its reservation");
+  await settleTokens(budget.db, hold, actual, budget.now());
 }

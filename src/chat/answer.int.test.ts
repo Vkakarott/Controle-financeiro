@@ -9,7 +9,7 @@ import { STOP_MESSAGES } from "./errors";
 import { reservationFor } from "./metering";
 import { PROPOSAL_TTL_MS, signProposal } from "./proposals";
 import { costing, reply, scriptedModel, text, toolUse } from "./testing";
-import { OUT_OF_TOKENS_MIDWAY_MESSAGE, USAGE_MESSAGES, tokensToday } from "./usage";
+import { HOLD_TTL_MS, OUT_OF_TOKENS_MIDWAY_MESSAGE, USAGE_MESSAGES, tokensToday } from "./usage";
 
 const root = createTestPrisma();
 const prisma = testUserDb(root);
@@ -318,20 +318,62 @@ describe("spending limits", () => {
     expect(seen[1] - seen[0]).toBe(1000);
   });
 
-  it("gives the reservation back when the API refuses the call, and keeps it when the outcome is unknown", async () => {
-    const worst = await worstCase();
+  describe("when the call fails", () => {
     const failing = (error: unknown): ChatModel => ({
       respond: async () => {
         throw error;
       },
     });
-    vi.spyOn(logger, "error").mockImplementation(() => undefined);
 
-    await answerChat(depsWith(failing(Anthropic.APIError.generate(429, { error: { message: "slow down" } }, "slow down", new Headers()))), ASK);
-    expect(await tokensToday(prisma, NOW)).toBe(0);
+    beforeEach(() => {
+      vi.spyOn(logger, "error").mockImplementation(() => undefined);
+    });
 
-    await answerChat(depsWith(failing(new Anthropic.APIConnectionError({ message: "socket hang up" }))), ASK);
-    expect(await tokensToday(prisma, NOW)).toBe(worst);
+    it("gives the reservation back at once when the call was not billed", async () => {
+      const notBilled: [string, unknown][] = [
+        ["the API answered with an error", Anthropic.APIError.generate(429, { error: { message: "slow down" } }, "slow down", new Headers())],
+        ["the API answered with a server error", Anthropic.APIError.generate(529, { error: { message: "overloaded" } }, "overloaded", new Headers())],
+        ["the connection could not be made or broke", new Anthropic.APIConnectionError({ message: "socket hang up" })],
+        ["something failed on our side", new TypeError("cannot read properties of undefined")],
+      ];
+      for (const [name, error] of notBilled) {
+        expect([name, (await answerChat(depsWith(failing(error)), ASK)).ok]).toEqual([name, false]);
+        expect([name, await tokensToday(prisma, NOW), await prisma.chatHold.count()]).toEqual([name, 0, 0]);
+      }
+    });
+
+    it("keeps the reservation of a call that timed out, but only for fifteen minutes", async () => {
+      const worst = await worstCase();
+      const config = withDay(worst + 10);
+
+      await answerChat(depsWith(failing(new Anthropic.APIConnectionTimeoutError({ message: "timed out" })), config), ASK);
+      expect(await tokensToday(prisma, NOW)).toBe(worst);
+
+      // In doubt, the call counts as spent: nothing else fits for now...
+      const model = answering();
+      expect(await answerChat(depsWith(model, config), ASK)).toEqual({ ok: false, message: USAGE_MESSAGES.out_of_tokens });
+
+      // ...but not for the rest of the day.
+      const later: AnswerDeps = { ...depsWith(model, config), now: () => new Date(NOW.getTime() + HOLD_TTL_MS) };
+      expect(await answerChat(later, ASK)).toMatchObject({ ok: true });
+      expect(await tokensToday(prisma, NOW)).toBe(100);
+    });
+
+    it("gives back the reservations of every failed call of a message with several calls", async () => {
+      let call = 0;
+      const model: ChatModel = {
+        async respond() {
+          call += 1;
+          if (call === 1) return costing(300, reply("tool_use", toolUse("t1", "list_registry")));
+          throw new Anthropic.APIConnectionError({ message: "socket hang up" });
+        },
+      };
+
+      expect(await answerChat(depsWith(model), ASK)).toMatchObject({ ok: false });
+      // The first call was billed and stays; the second, which failed, left nothing behind.
+      expect(await tokensToday(prisma, NOW)).toBe(300);
+      expect(await prisma.chatHold.count()).toBe(0);
+    });
   });
 
   it("does not count a message refused for an invalid history", async () => {

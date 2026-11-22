@@ -30,6 +30,7 @@ model User {
   ledgerEvents       LedgerEvent[]
   accessTokens       AccessToken[]
   chatUsage          ChatUsage[]
+  chatHolds          ChatHold[]
 }
 
 // Every model below with `userId` belongs to one user. Read and write them only through
@@ -297,4 +298,19 @@ model ChatUsage {
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
 
   @@id([userId, period])
+}
+
+// Tokens set aside for one model call that is running. They are already counted in the ChatUsage
+// row of `period`. The row is removed when the call ends (and the count corrected); a row left
+// behind by a call that never reported back stops counting at `releaseAt`. See src/chat/usage.ts.
+model ChatHold {
+  id        String   @id @default(cuid())
+  userId    String   @default("")
+  period    String
+  tokens    Int
+  releaseAt DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, releaseAt])
 }

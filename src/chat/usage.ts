@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { UserDb } from "@/server/db/user-db";
 
 export interface UsageLimits {
@@ -29,7 +30,7 @@ async function prune(db: UserDb, now: Date): Promise<void> {
   });
 }
 
-/** Tokens the user has spent today. */
+/** Tokens counted in the user's day: what was spent plus what is reserved for calls in flight. */
 export async function tokensToday(db: UserDb, now: Date): Promise<number> {
   const row = await db.chatUsage.findUnique({ where: { userId_period: { userId: db.$userId, period: dayOf(now) } } });
   return row?.tokens ?? 0;
@@ -41,6 +42,7 @@ export async function tokensToday(db: UserDb, now: Date): Promise<number> {
  * instances cannot get past it. A refused message is not counted.
  */
 export async function admitMessage(db: UserDb, limits: UsageLimits, now: Date): Promise<Admission> {
+  await releaseExpiredHolds(db, now);
   if ((await tokensToday(db, now)) >= limits.tokensPerDay) return "out_of_tokens";
   if (limits.messagesPerHour < 1) return "too_many_messages";
 
@@ -55,26 +57,63 @@ export async function admitMessage(db: UserDb, limits: UsageLimits, now: Date): 
   return "ok";
 }
 
+// How long a reservation counts when its call never reports back (the process died, or the call
+// timed out and nobody knows whether it was billed). A call itself is cut off after two minutes.
+export const HOLD_TTL_MS = 15 * 60 * 1000;
+
 /**
- * Sets `amount` tokens aside in the user's day, only if the day's total stays within `limit`. One
- * atomic statement: requests running in parallel, on any number of instances, cannot reserve more
- * than the limit between them. Nothing is reserved when it does not fit.
+ * Stops counting the reservations whose time is up: removes them and takes their tokens out of the
+ * day they were counted in. One statement, so two requests cannot release the same one twice.
  */
-export async function reserveTokens(db: UserDb, amount: number, limit: number, now: Date): Promise<boolean> {
-  const tokens = Math.max(0, Math.ceil(amount));
-  if (tokens > limit) return false;
-  const rows = await db.$queryRaw<{ tokens: number }[]>`
-    INSERT INTO "ChatUsage" AS u ("userId", "period", "messages", "tokens")
-    VALUES (${db.$userId}, ${dayOf(now)}, 0, ${tokens})
-    ON CONFLICT ("userId", "period") DO UPDATE SET "tokens" = u."tokens" + ${tokens}
-      WHERE u."tokens" + ${tokens} <= ${limit}
-    RETURNING "tokens"`;
-  return rows.length > 0;
+export async function releaseExpiredHolds(db: UserDb, now: Date): Promise<void> {
+  await db.$executeRaw`
+    WITH due AS (
+      DELETE FROM "ChatHold" WHERE "userId" = ${db.$userId} AND "releaseAt" <= ${now}::timestamp(3)
+      RETURNING "period", "tokens"
+    ), sums AS (
+      SELECT "period", sum("tokens")::int AS total FROM due GROUP BY "period"
+    )
+    UPDATE "ChatUsage" u SET "tokens" = GREATEST(0, u."tokens" - sums.total)
+    FROM sums WHERE u."userId" = ${db.$userId} AND u."period" = sums."period"`;
 }
 
 /**
- * Replaces a reservation with what the call really cost. `reservedAt` is the moment of the
- * reservation, so the correction lands on the same day.
+ * Sets `amount` tokens aside in the user's day, only if the day's total stays within `limit`, and
+ * returns the reservation's id (null when it does not fit; nothing is reserved then). One atomic
+ * statement: requests running in parallel, on any number of instances, cannot reserve more than
+ * the limit between them. The reservation expires by itself after HOLD_TTL_MS.
+ */
+export async function reserveTokens(db: UserDb, amount: number, limit: number, now: Date): Promise<string | null> {
+  const tokens = Math.max(0, Math.ceil(amount));
+  if (tokens > limit) return null;
+  await releaseExpiredHolds(db, now);
+  const id = randomUUID();
+  const releaseAt = new Date(now.getTime() + HOLD_TTL_MS);
+  const rows = await db.$queryRaw<{ id: string }[]>`
+    WITH granted AS (
+      INSERT INTO "ChatUsage" AS u ("userId", "period", "messages", "tokens")
+      VALUES (${db.$userId}, ${dayOf(now)}, 0, ${tokens})
+      ON CONFLICT ("userId", "period") DO UPDATE SET "tokens" = u."tokens" + ${tokens}
+        WHERE u."tokens" + ${tokens} <= ${limit}
+      RETURNING 1
+    )
+    INSERT INTO "ChatHold" ("id", "userId", "period", "tokens", "releaseAt")
+    SELECT ${id}, ${db.$userId}, ${dayOf(now)}, ${tokens}, ${releaseAt}::timestamp(3) FROM granted
+    RETURNING "id"`;
+  return rows.length > 0 ? id : null;
+}
+
+async function addToDay(db: UserDb, period: string, tokens: number): Promise<void> {
+  await db.$executeRaw`
+    INSERT INTO "ChatUsage" AS u ("userId", "period", "messages", "tokens")
+    VALUES (${db.$userId}, ${period}, 0, ${tokens})
+    ON CONFLICT ("userId", "period") DO UPDATE SET "tokens" = u."tokens" + ${tokens}`;
+}
+
+/**
+ * Ends a reservation: removes it and leaves in the day what the call really cost (0 for a call
+ * that was not billed). If the reservation had already expired and been released, the real cost
+ * is simply added to the day.
  *
  * The guarantee for the daily limit: a call only starts with its reservation inside the limit, so
  * the day's total exceeds the limit only if a call costs more than it reserved, and then by exactly
@@ -82,10 +121,14 @@ export async function reserveTokens(db: UserDb, amount: number, limit: number, n
  * one). The excess is recorded in full, never clamped away, so from then on every reservation and
  * every new message is refused until the next day.
  */
-export async function settleTokens(db: UserDb, reserved: number, actual: number, reservedAt: Date): Promise<void> {
-  const delta = Math.round(actual) - Math.max(0, Math.ceil(reserved));
-  if (delta === 0) return;
-  await db.$executeRaw`
-    UPDATE "ChatUsage" SET "tokens" = GREATEST(0, "tokens" + ${delta})
-    WHERE "userId" = ${db.$userId} AND "period" = ${dayOf(reservedAt)}`;
+export async function settleTokens(db: UserDb, holdId: string, actual: number, now: Date): Promise<void> {
+  const cost = Math.max(0, Math.round(actual));
+  const corrected = await db.$executeRaw`
+    WITH hold AS (
+      DELETE FROM "ChatHold" WHERE "id" = ${holdId} AND "userId" = ${db.$userId}
+      RETURNING "period", "tokens"
+    )
+    UPDATE "ChatUsage" u SET "tokens" = GREATEST(0, u."tokens" + ${cost} - hold."tokens")
+    FROM hold WHERE u."userId" = ${db.$userId} AND u."period" = hold."period"`;
+  if (corrected === 0 && cost > 0) await addToDay(db, dayOf(now), cost);
 }
