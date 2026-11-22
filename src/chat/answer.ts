@@ -5,16 +5,21 @@ import { runChatTurn, type ChatModel, type TurnResult } from "./conversation";
 import { STOP_MESSAGES, apiErrorMessage, errorSummary } from "./errors";
 import { parseHistory, type ChatTurn } from "./history";
 import { chatSystemPrompt } from "./prompt";
+import { signProposal, verifyProposal, type SignedProposal } from "./proposals";
 import { openChatToolbox } from "./toolbox";
 import { USAGE_MESSAGES, admitMessage, recordTokens } from "./usage";
 
-export type ChatAnswer = { ok: true; reply: string } | { ok: false; message: string };
+// `proposals` are changes the model asked for. None was written: each one waits for the user to
+// confirm it with its token (confirmProposal).
+export type ChatAnswer = { ok: true; reply: string; proposals: SignedProposal[] } | { ok: false; message: string };
 
 export interface AnswerDeps extends McpDeps {
   config: ChatConfig;
   /** Builds the model for an enabled chat; tests pass a scripted one. */
   model: (config: EnabledChatConfig) => ChatModel;
   now: () => Date;
+  /** Signs the proposals; the app's AUTH_SECRET. */
+  secret: string;
 }
 
 async function converse(deps: AnswerDeps, config: EnabledChatConfig, history: ChatTurn[]): Promise<TurnResult> {
@@ -30,7 +35,8 @@ async function converse(deps: AnswerDeps, config: EnabledChatConfig, history: Ch
 /**
  * Answers the user's last message. Every failure comes back as a sentence for the user; the log
  * gets the tools used and the kind of failure, never the conversation or the API key. A message
- * beyond the user's hourly or daily limit is refused before the model is called.
+ * beyond the user's hourly or daily limit is refused before the model is called. The model never
+ * writes: a change it asks for comes back as a signed proposal.
  */
 export async function answerChat(deps: AnswerDeps, input: unknown): Promise<ChatAnswer> {
   if (!deps.config.enabled) return { ok: false, message: CHAT_UNAVAILABLE_MESSAGE };
@@ -42,7 +48,9 @@ export async function answerChat(deps: AnswerDeps, input: unknown): Promise<Chat
     if (admission !== "ok") return { ok: false, message: USAGE_MESSAGES[admission] };
     const result = await converse(deps, deps.config, history.value);
     logger.info({ status: result.status, toolsUsed: result.toolsUsed }, "chat turn finished");
-    return result.status === "answered" ? { ok: true, reply: result.reply } : { ok: false, message: STOP_MESSAGES[result.reason] };
+    if (result.status !== "answered") return { ok: false, message: STOP_MESSAGES[result.reason] };
+    const proposals = result.proposals.map((proposal) => signProposal(deps.secret, deps.db.$userId, proposal, deps.now()));
+    return { ok: true, reply: result.reply, proposals };
   } catch (error) {
     logger.error(errorSummary(error), "chat turn failed");
     return { ok: false, message: apiErrorMessage(error) };
@@ -61,4 +69,40 @@ export async function answerUser(user: { email: string } | null, deps: AnswerDep
   const access = chatAccess(deps.config, user.email);
   if (access !== "allowed") return { ok: false, message: accessMessage(access) };
   return answerChat(deps, input);
+}
+
+export type Confirmation = { ok: true; message: string } | { ok: false; message: string };
+
+export const WRITES_OFF_MESSAGE = "As alterações pelo chat estão desligadas.";
+
+async function applyProposal(deps: AnswerDeps, tool: string, args: Record<string, unknown>, id: string): Promise<Confirmation> {
+  const toolbox = await openChatToolbox(deps, true);
+  try {
+    const outcome = await toolbox.execute(tool, args, `chat-${id}`);
+    logger.info({ tool, applied: !outcome.isError }, "chat proposal confirmed");
+    return { ok: !outcome.isError, message: outcome.text };
+  } finally {
+    await toolbox.close();
+  }
+}
+
+/**
+ * Writes a change the user confirmed on the screen. The token must have been signed by this
+ * server for this user, for exactly this tool and these arguments, a few minutes ago at most.
+ * Confirming the same token again writes nothing more (its id is the write's idempotency key).
+ */
+export async function confirmProposal(user: { email: string } | null, deps: AnswerDeps, token: unknown): Promise<Confirmation> {
+  if (!user) return { ok: false, message: SIGNED_OUT_MESSAGE };
+  const access = chatAccess(deps.config, user.email);
+  if (access !== "allowed") return { ok: false, message: accessMessage(access) };
+  if (!deps.config.enabled || !deps.config.allowWrites) return { ok: false, message: WRITES_OFF_MESSAGE };
+
+  const claims = verifyProposal(deps.secret, token, deps.db.$userId, deps.now());
+  if (!claims.ok) return { ok: false, message: claims.error.message };
+  try {
+    return await applyProposal(deps, claims.value.tool, claims.value.args, claims.value.id);
+  } catch (error) {
+    logger.error(errorSummary(error), "chat proposal failed");
+    return { ok: false, message: "Não foi possível gravar agora. Confira no painel antes de tentar de novo." };
+  }
 }

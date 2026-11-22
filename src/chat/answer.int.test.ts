@@ -2,10 +2,11 @@ import Anthropic from "@anthropic-ai/sdk";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { logger } from "@/server/logger";
 import { createTestPrisma, createTestUser, resetWithUser, testUserDb } from "@/server/testing/db";
-import { SIGNED_OUT_MESSAGE, answerChat, answerUser, type AnswerDeps } from "./answer";
+import { SIGNED_OUT_MESSAGE, WRITES_OFF_MESSAGE, answerChat, answerUser, confirmProposal, type AnswerDeps } from "./answer";
 import { CHAT_NOT_ALLOWED_MESSAGE, CHAT_UNAVAILABLE_MESSAGE, type ChatConfig, type EnabledChatConfig } from "./config";
 import type { ChatModel } from "./conversation";
 import { STOP_MESSAGES } from "./errors";
+import { PROPOSAL_TTL_MS, signProposal } from "./proposals";
 import { costing, reply, scriptedModel, text, toolUse } from "./testing";
 import { USAGE_MESSAGES, tokensToday } from "./usage";
 
@@ -24,7 +25,9 @@ const ENABLED: EnabledChatConfig = {
 };
 const ASK = [{ role: "user", text: "Mercado existe?" }];
 
-const depsWith = (model: ChatModel, config: ChatConfig = ENABLED): AnswerDeps => ({ db: prisma, today: () => "2026-11-20", config, model: () => model, now: () => NOW });
+const SECRET = "a-test-secret-with-enough-length";
+const WRITING: EnabledChatConfig = { ...ENABLED, allowWrites: true };
+const depsWith = (model: ChatModel, config: ChatConfig = ENABLED): AnswerDeps => ({ db: prisma, today: () => "2026-11-20", config, model: () => model, now: () => NOW, secret: SECRET });
 
 beforeEach(async () => {
   await resetWithUser(root);
@@ -55,7 +58,7 @@ describe("answerChat", () => {
     await prisma.category.create({ data: { name: "Mercado" } });
     const model = scriptedModel(reply("tool_use", toolUse("t1", "list_registry")), reply("end_turn", text("Sim, existe.")));
 
-    expect(await answerChat(depsWith(model), ASK)).toEqual({ ok: true, reply: "Sim, existe." });
+    expect(await answerChat(depsWith(model), ASK)).toEqual({ ok: true, reply: "Sim, existe.", proposals: [] });
     expect(model.requests[0].system).toContain("Hoje é 2026-11-20");
     expect(model.requests[0].tools.map((tool) => tool.name)).not.toContain("create_category");
     expect(JSON.stringify(model.requests[1].messages)).toContain("Mercado");
@@ -64,16 +67,27 @@ describe("answerChat", () => {
   it("does not write in read-only mode even when the model asks for a writing tool", async () => {
     const model = scriptedModel(reply("tool_use", toolUse("t1", "create_category", { name: "Lazer" })), reply("end_turn", text("Não posso criar.")));
 
-    expect(await answerChat(depsWith(model), ASK)).toEqual({ ok: true, reply: "Não posso criar." });
+    expect(await answerChat(depsWith(model), ASK)).toEqual({ ok: true, reply: "Não posso criar.", proposals: [] });
     expect(await prisma.category.count()).toBe(0);
     expect(JSON.stringify(model.requests[1].messages)).toContain('"is_error":true');
   });
 
-  it("writes through the model when writes are allowed", async () => {
-    const model = scriptedModel(reply("tool_use", toolUse("t1", "create_category", { name: "Lazer" })), reply("end_turn", text("Criada.")));
+  it("never writes for the model, even with writes allowed: the change comes back as a signed proposal", async () => {
+    const model = scriptedModel(reply("tool_use", toolUse("t1", "create_category", { name: "Lazer", operationId: "chosen-by-the-model" })), reply("end_turn", text("Proposta feita.")));
 
-    expect(await answerChat(depsWith(model, { ...ENABLED, allowWrites: true }), ASK)).toEqual({ ok: true, reply: "Criada." });
-    expect(await prisma.category.count()).toBe(1);
+    const answer = await answerChat(depsWith(model, WRITING), ASK);
+
+    expect(answer).toMatchObject({ ok: true, reply: "Proposta feita.", proposals: [{ tool: "create_category", title: "Criar categoria", args: { name: "Lazer" } }] });
+    expect(await prisma.category.count()).toBe(0);
+    expect(await prisma.ledgerEvent.count()).toBe(0);
+    expect(JSON.stringify(model.requests[1].messages)).toContain("NADA foi gravado");
+  });
+
+  it("refuses a proposal with invalid arguments and proposes nothing", async () => {
+    const model = scriptedModel(reply("tool_use", toolUse("t1", "create_expense", { name: "Sem valor" })), reply("end_turn", text("Faltou o valor.")));
+
+    expect(await answerChat(depsWith(model, WRITING), ASK)).toEqual({ ok: true, reply: "Faltou o valor.", proposals: [] });
+    expect(JSON.stringify(model.requests[1].messages)).toContain("Argumentos inválidos");
   });
 
   it("turns a model stop into a sentence for the owner", async () => {
@@ -112,7 +126,7 @@ describe("spending limits", () => {
 
   it("refuses the message after the hourly limit without calling the model", async () => {
     const model = answering();
-    for (let i = 0; i < ENABLED.limits.messagesPerHour; i++) expect(await answerChat(depsWith(model), ASK)).toEqual({ ok: true, reply: "oi" });
+    for (let i = 0; i < ENABLED.limits.messagesPerHour; i++) expect(await answerChat(depsWith(model), ASK)).toEqual({ ok: true, reply: "oi", proposals: [] });
 
     expect(await answerChat(depsWith(model), ASK)).toEqual({ ok: false, message: USAGE_MESSAGES.too_many_messages });
     expect(model.requests).toHaveLength(ENABLED.limits.messagesPerHour);
@@ -121,7 +135,7 @@ describe("spending limits", () => {
   it("adds up the tokens of every model call and refuses the next message once the day is spent", async () => {
     const model = scriptedModel(costing(600, reply("tool_use", toolUse("t1", "list_registry"))), costing(500, reply("end_turn", text("Pronto."))));
 
-    expect(await answerChat(depsWith(model), ASK)).toEqual({ ok: true, reply: "Pronto." });
+    expect(await answerChat(depsWith(model), ASK)).toEqual({ ok: true, reply: "Pronto.", proposals: [] });
     expect(await tokensToday(prisma, NOW)).toBe(1100);
     expect(await answerChat(depsWith(model), ASK)).toEqual({ ok: false, message: USAGE_MESSAGES.out_of_tokens });
     expect(model.requests).toHaveLength(2);
@@ -145,7 +159,7 @@ describe("spending limits", () => {
     for (let i = 0; i <= ENABLED.limits.messagesPerHour; i++) await answerChat(depsWith(model), ASK);
 
     const asOther: AnswerDeps = { ...depsWith(model), db: testUserDb(root, "other-user") };
-    expect(await answerChat(asOther, ASK)).toEqual({ ok: true, reply: "oi" });
+    expect(await answerChat(asOther, ASK)).toEqual({ ok: true, reply: "oi", proposals: [] });
   });
 });
 
@@ -164,7 +178,7 @@ describe("answerUser", () => {
   });
 
   it("answers an allowed account", async () => {
-    expect(await answerUser(ALLOWED, depsWith(scriptedModel(reply("end_turn", text("oi")))), ASK)).toEqual({ ok: true, reply: "oi" });
+    expect(await answerUser(ALLOWED, depsWith(scriptedModel(reply("end_turn", text("oi")))), ASK)).toEqual({ ok: true, reply: "oi", proposals: [] });
   });
 });
 
@@ -176,18 +190,97 @@ describe("the chat of two users", () => {
     const asBia: AnswerDeps = { ...depsWith(scriptedModel(reply("tool_use", toolUse("t1", "list_registry")), reply("end_turn", text("Nada.")))), db: testUserDb(root, OTHER) };
     const model = asBia.model(ENABLED) as ReturnType<typeof scriptedModel>;
 
-    expect(await answerUser(ALLOWED, asBia, ASK)).toEqual({ ok: true, reply: "Nada." });
+    expect(await answerUser(ALLOWED, asBia, ASK)).toEqual({ ok: true, reply: "Nada.", proposals: [] });
     expect(JSON.stringify(model.requests)).not.toContain("Categoria-da-Ana");
   });
 
-  it("writes for the user who is asking, never for another", async () => {
+  it("proposes and confirms for the user who is asking, never for another", async () => {
     const OTHER = "other-user";
     await createTestUser(root, OTHER);
-    const model = scriptedModel(reply("tool_use", toolUse("t1", "create_category", { name: "Lazer" })), reply("end_turn", text("Criada.")));
-    const asBia: AnswerDeps = { ...depsWith(model, { ...ENABLED, allowWrites: true }), db: testUserDb(root, OTHER) };
+    const model = scriptedModel(reply("tool_use", toolUse("t1", "create_category", { name: "Lazer" })), reply("end_turn", text("Proposta feita.")));
+    const asBia: AnswerDeps = { ...depsWith(model, WRITING), db: testUserDb(root, OTHER) };
 
-    await answerUser(ALLOWED, asBia, ASK);
+    const answer = await answerUser(ALLOWED, asBia, ASK);
+    if (!answer.ok) throw new Error(answer.message);
+    const { token } = answer.proposals[0];
 
+    // The token was issued to Bia: the default test user cannot use it.
+    expect(await confirmProposal(ALLOWED, depsWith(model, WRITING), token)).toMatchObject({ ok: false });
+    expect(await root.category.count()).toBe(0);
+
+    expect(await confirmProposal(ALLOWED, asBia, token)).toMatchObject({ ok: true });
     expect((await root.category.findMany()).map((c) => c.userId)).toEqual([OTHER]);
+  });
+});
+
+describe("confirmProposal", () => {
+  const proposing = () => scriptedModel(reply("tool_use", toolUse("t1", "create_category", { name: "Lazer" })), reply("end_turn", text("Proposta feita.")));
+
+  async function proposal(): Promise<string> {
+    const answer = await answerChat(depsWith(proposing(), WRITING), ASK);
+    if (!answer.ok || answer.proposals.length !== 1) throw new Error("expected one proposal");
+    return answer.proposals[0].token;
+  }
+
+  it("writes exactly what was proposed, once, however many times it is confirmed", async () => {
+    const token = await proposal();
+    const deps = depsWith(proposing(), WRITING);
+
+    const first = await confirmProposal(ALLOWED, deps, token);
+    const again = await confirmProposal(ALLOWED, deps, token);
+
+    expect(first).toEqual({ ok: true, message: expect.stringContaining('Categoria "Lazer" criada.') });
+    expect(again).toEqual({ ok: true, message: expect.stringContaining("Operação repetida") });
+    expect((await prisma.category.findMany()).map((c) => c.name)).toEqual(["Lazer"]);
+    expect(await prisma.ledgerEvent.count()).toBe(1);
+  });
+
+  it("refuses an expired proposal", async () => {
+    const token = await proposal();
+    const later: AnswerDeps = { ...depsWith(proposing(), WRITING), now: () => new Date(NOW.getTime() + PROPOSAL_TTL_MS) };
+
+    expect(await confirmProposal(ALLOWED, later, token)).toMatchObject({ ok: false, message: expect.stringContaining("expirou") });
+    expect(await prisma.category.count()).toBe(0);
+  });
+
+  it("refuses a token that was not signed here, was altered, or is not a token", async () => {
+    const token = await proposal();
+    const [payload, signature] = token.split(".");
+    const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    const altered = `${Buffer.from(JSON.stringify({ ...claims, args: { name: "Outra coisa" } })).toString("base64url")}.${signature}`;
+    const otherSecret: AnswerDeps = { ...depsWith(proposing(), WRITING), secret: "another-secret-with-enough-length" };
+
+    for (const bad of [altered, `${token}x`, "nope", "", null, 42]) expect(await confirmProposal(ALLOWED, depsWith(proposing(), WRITING), bad)).toMatchObject({ ok: false });
+    expect(await confirmProposal(ALLOWED, otherSecret, token)).toMatchObject({ ok: false });
+    expect(await prisma.category.count()).toBe(0);
+  });
+
+  it("refuses a signed proposal for a tool the chat does not offer", async () => {
+    const forged = signProposal(SECRET, prisma.$userId, { tool: "delete_category", title: "x", args: { category: { name: "Lazer" } } }, NOW);
+    const unknown = signProposal(SECRET, prisma.$userId, { tool: "get_summary", title: "x", args: {} }, NOW);
+    await prisma.category.create({ data: { name: "Lazer" } });
+
+    expect(await confirmProposal(ALLOWED, depsWith(proposing(), WRITING), forged.token)).toMatchObject({ ok: false });
+    expect(await confirmProposal(ALLOWED, depsWith(proposing(), WRITING), unknown.token)).toMatchObject({ ok: false });
+    expect(await prisma.category.count({ where: { deletedAt: null } })).toBe(1);
+  });
+
+  it("refuses when writes are off, the chat is off, the account is not allowed or nobody is signed in", async () => {
+    const token = await proposal();
+    const model = proposing();
+
+    expect(await confirmProposal(ALLOWED, depsWith(model, ENABLED), token)).toEqual({ ok: false, message: WRITES_OFF_MESSAGE });
+    expect(await confirmProposal(ALLOWED, depsWith(model, { enabled: false }), token)).toEqual({ ok: false, message: CHAT_UNAVAILABLE_MESSAGE });
+    expect(await confirmProposal({ email: "outra@example.com" }, depsWith(model, WRITING), token)).toEqual({ ok: false, message: CHAT_NOT_ALLOWED_MESSAGE });
+    expect(await confirmProposal(null, depsWith(model, WRITING), token)).toEqual({ ok: false, message: SIGNED_OUT_MESSAGE });
+    expect(await prisma.category.count()).toBe(0);
+  });
+
+  it("reports a refusal of the command without writing", async () => {
+    await prisma.category.create({ data: { name: "Lazer" } });
+    const token = await proposal();
+
+    expect(await confirmProposal(ALLOWED, depsWith(proposing(), WRITING), token)).toMatchObject({ ok: false, message: expect.stringContaining("Já existe") });
+    expect(await prisma.category.count()).toBe(1);
   });
 });

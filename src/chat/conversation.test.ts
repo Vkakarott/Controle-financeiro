@@ -14,7 +14,11 @@ function fakeToolbox(outcomes: Record<string, ToolOutcome> = {}): ChatToolbox & 
     isWrite: (name) => name.startsWith("create_"),
     async call(name, input) {
       calls.push({ name, input });
-      return outcomes[name] ?? { text: `resultado de ${name}`, isError: false };
+      const proposal = name.startsWith("create_") ? { tool: name, title: name, args: input as Record<string, unknown> } : undefined;
+      return outcomes[name] ?? { text: `resultado de ${name}`, isError: false, proposal };
+    },
+    async execute() {
+      throw new Error("the conversation must never execute a write");
     },
     async close() {},
   };
@@ -27,7 +31,7 @@ describe("runChatTurn", () => {
 
     const result = await runChatTurn(model, toolbox, "sistema", [...HISTORY, { role: "assistant", text: "R$ 5" }, { role: "user", text: "certeza?" }]);
 
-    expect(result).toEqual({ status: "answered", reply: "Você tem \nR$ 10,00.", toolsUsed: [] });
+    expect(result).toEqual({ status: "answered", reply: "Você tem \nR$ 10,00.", toolsUsed: [], proposals: [] });
     expect(model.requests).toHaveLength(1);
     expect(model.requests[0]).toEqual({
       system: "sistema",
@@ -47,7 +51,7 @@ describe("runChatTurn", () => {
 
     const result = await runChatTurn(model, toolbox, "sistema", HISTORY);
 
-    expect(result).toEqual({ status: "answered", reply: "Pronto.", toolsUsed: ["get_summary", "get_invoice"] });
+    expect(result).toEqual({ status: "answered", reply: "Pronto.", toolsUsed: ["get_summary", "get_invoice"], proposals: [] });
     expect(toolbox.calls).toEqual([
       { name: "get_summary", input: {} },
       { name: "get_invoice", input: { invoiceId: "x" } },
@@ -108,18 +112,26 @@ describe("runChatTurn", () => {
     expect(toolbox.calls).toHaveLength(MAX_TOOL_CALLS);
   });
 
-  it("lets only a couple of changes through per message, wherever they come in the batch", async () => {
+  it("returns only a couple of proposed changes per message, wherever they come in the batch", async () => {
     const asked = reply("tool_use", toolUse("w1", "create_expense"), toolUse("r1", "get_summary"), toolUse("w2", "create_income"), toolUse("w3", "create_category"), toolUse("r2", "get_summary"));
     const model = scriptedModel(asked, reply("tool_use", toolUse("w4", "create_expense")), reply("end_turn", text("Pronto.")));
     const toolbox = fakeToolbox();
 
     await runChatTurn(model, toolbox, "sistema", HISTORY);
 
+    const result = await runChatTurn(scriptedModel(asked, reply("end_turn", text("Pronto."))), fakeToolbox(), "sistema", HISTORY);
+
     expect(MAX_WRITES_PER_MESSAGE).toBe(2);
+    expect(result).toMatchObject({ status: "answered", proposals: [{ tool: "create_expense" }, { tool: "create_income" }] });
     expect(toolbox.calls.map((call) => call.name)).toEqual(["create_expense", "get_summary", "create_income", "get_summary"]);
     const first = model.requests[1].messages[2].content as { tool_use_id: string; content: string; is_error: boolean }[];
     expect(first.find((answer) => answer.tool_use_id === "w3")).toMatchObject({ content: WRITE_LIMIT_MESSAGE, is_error: true });
     const second = model.requests[2].messages[4].content as { content: string; is_error: boolean }[];
     expect(second).toEqual([{ type: "tool_result", tool_use_id: "w4", content: WRITE_LIMIT_MESSAGE, is_error: true }]);
+  });
+
+  it("drops the proposals when the model does not finish its answer", async () => {
+    const model = scriptedModel(reply("tool_use", toolUse("w1", "create_expense")), reply("max_tokens", text("Vou")));
+    expect(await runChatTurn(model, fakeToolbox(), "sistema", HISTORY)).toEqual({ status: "stopped", reason: "cut_off", toolsUsed: ["create_expense"] });
   });
 });

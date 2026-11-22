@@ -1,16 +1,17 @@
 "use client";
 
 import { useState, type FormEvent, type KeyboardEvent } from "react";
-import { sendChatMessage } from "@/app/actions/chat";
+import { confirmChatProposal, sendChatMessage } from "@/app/actions/chat";
 import type { ChatTurn } from "@/chat/history";
 import { Notice } from "@/components/panel/notice";
+import { ProposalCard, type ProposalState } from "./proposal-card";
 import { cn } from "@/lib/utils";
 
 const UNEXPECTED = "Não foi possível enviar a mensagem. Confira a conexão e tente de novo.";
 
 export function scopeNote(allowWrites: boolean): string {
   return allowWrites
-    ? "O chat consulta seus dados e pode criar e editar lançamentos, reservar e criar categorias. Pagar, receber e excluir, só pelo painel."
+    ? "O chat consulta seus dados e pode propor lançamentos, edições, reservas e categorias; nada é gravado sem você confirmar no botão. Pagar, receber e excluir, só pelo painel."
     : "O chat só consulta seus dados. Para lançar, pagar ou editar, use o painel.";
 }
 
@@ -71,8 +72,26 @@ function Composer({ draft, pending, onDraft, onSend }: ComposerProps) {
   );
 }
 
+const FAILED = { ok: false as const, message: UNEXPECTED };
+
+// The changes the assistant proposed in its last answer. A new answer replaces them: what was not
+// confirmed by then is dropped.
+function useProposals() {
+  const [proposals, setProposals] = useState<ProposalState[]>([]);
+  const update = (token: string, change: Partial<ProposalState>): void =>
+    setProposals((current) => current.map((state) => (state.proposal.token === token ? { ...state, ...change } : state)));
+
+  const confirm = async (token: string): Promise<void> => {
+    update(token, { status: "confirming" });
+    const result = await confirmChatProposal(token).catch(() => FAILED);
+    update(token, { status: result.ok ? "done" : "failed", message: result.message });
+  };
+  const discard = (token: string): void => update(token, { status: "discarded" });
+  return { proposals, setProposals, confirm, discard };
+}
+
 // The conversation lives only in this component: leaving the page or reloading starts over.
-function useConversation() {
+function useConversation(onProposals: (proposals: ProposalState[]) => void) {
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState(false);
@@ -86,10 +105,13 @@ function useConversation() {
     setDraft("");
     setError(null);
     setPending(true);
-    const answer = await sendChatMessage(asked).catch(() => ({ ok: false as const, message: UNEXPECTED }));
+    const answer = await sendChatMessage(asked).catch(() => FAILED);
     setPending(false);
-    if (answer.ok) return setTurns([...asked, { role: "assistant", text: answer.reply }]);
-    // The message was not answered: take it back so the owner can fix or resend it.
+    if (answer.ok) {
+      onProposals(answer.proposals.map((proposal) => ({ proposal, status: "waiting" })));
+      return setTurns([...asked, { role: "assistant", text: answer.reply }]);
+    }
+    // The message was not answered: take it back so the user can fix or resend it.
     setTurns(turns);
     setDraft(text);
     setError(answer.message);
@@ -97,18 +119,23 @@ function useConversation() {
   const reset = (): void => {
     setTurns([]);
     setError(null);
+    onProposals([]);
   };
   return { turns, draft, pending, error, setDraft, send, reset };
 }
 
 export function ChatPanel({ allowWrites }: { allowWrites: boolean }) {
-  const chat = useConversation();
+  const { proposals, setProposals, confirm, discard } = useProposals();
+  const chat = useConversation(setProposals);
   return (
     <div className="flex flex-col gap-3">
       <p className="text-sm text-zinc-500">
         {scopeNote(allowWrites)} As mensagens e os dados consultados são enviados à API do Claude (Anthropic). A conversa não fica salva.
       </p>
       <Transcript turns={chat.turns} pending={chat.pending} />
+      {proposals.map((state) => (
+        <ProposalCard key={state.proposal.token} state={state} onConfirm={() => confirm(state.proposal.token)} onDiscard={() => discard(state.proposal.token)} />
+      ))}
       {chat.error && <Notice>{chat.error}</Notice>}
       <Composer draft={chat.draft} pending={chat.pending} onDraft={chat.setDraft} onSend={chat.send} />
       {chat.turns.length > 0 && (
