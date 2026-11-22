@@ -15,7 +15,7 @@ export const CHAT_NOT_ALLOWED_MESSAGE = "O chat não está liberado para a sua c
 
 type ChatEnv = Pick<
   Env,
-  "ANTHROPIC_API_KEY" | "CHAT_MODEL" | "CHAT_ALLOW_WRITES" | "CHAT_MESSAGES_PER_HOUR" | "CHAT_TOKENS_PER_DAY" | "CHAT_MAX_OUTPUT_TOKENS"
+  "ANTHROPIC_API_KEY" | "CHAT_MODEL" | "CHAT_ALLOW_WRITES" | "CHAT_MESSAGES_PER_HOUR" | "CHAT_TOKENS_PER_DAY" | "CHAT_TOKENS_PER_MESSAGE" | "CHAT_MAX_OUTPUT_TOKENS"
 >;
 
 export function chatConfig(env: ChatEnv): ChatConfig {
@@ -25,7 +25,7 @@ export function chatConfig(env: ChatEnv): ChatConfig {
     apiKey: env.ANTHROPIC_API_KEY,
     model: env.CHAT_MODEL,
     allowWrites: env.CHAT_ALLOW_WRITES,
-    limits: { messagesPerHour: env.CHAT_MESSAGES_PER_HOUR, tokensPerDay: env.CHAT_TOKENS_PER_DAY },
+    limits: { messagesPerHour: env.CHAT_MESSAGES_PER_HOUR, tokensPerDay: env.CHAT_TOKENS_PER_DAY, tokensPerMessage: env.CHAT_TOKENS_PER_MESSAGE },
     maxOutputTokens: env.CHAT_MAX_OUTPUT_TOKENS,
   };
 }

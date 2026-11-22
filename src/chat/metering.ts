@@ -1,12 +1,10 @@
 import Anthropic from "@anthropic-ai/sdk";
-import type { UserDb } from "@/server/db/user-db";
 import { logger } from "@/server/logger";
 import type { ChatModel, ModelRequest } from "./conversation";
-import { reserveTokens, settleTokens } from "./usage";
 
 type Reply = Anthropic.Beta.BetaMessage;
 
-/** Thrown instead of calling the API when the user's day cannot cover the call. */
+/** Thrown instead of calling the API when the budget cannot cover the call. */
 export class BudgetExhausted extends Error {
   /** Model calls of this message that were already made (and paid for). */
   constructor(readonly callsMade: number) {
@@ -43,42 +41,59 @@ function mayHaveBeenBilled(error: unknown): boolean {
   return error instanceof Anthropic.APIConnectionTimeoutError || error instanceof Anthropic.APIUserAbortError;
 }
 
-export interface Budget {
-  db: UserDb;
-  tokensPerDay: number;
-  maxOutputTokens: number;
-  now: () => Date;
+/**
+ * What one message may spend, and what it has spent so far. The whole amount was reserved in the
+ * user's day before the first call, so the message cannot cost the day more than `granted`.
+ */
+export class MessageBudget {
+  spent = 0;
+  /** The worst case of a call that timed out: it may have been billed. */
+  inDoubt = 0;
+  callsMade = 0;
+
+  constructor(
+    readonly granted: number,
+    readonly maxOutputTokens: number,
+  ) {}
+
+  worstCase(request: ModelRequest): number {
+    return reservationFor(request, this.maxOutputTokens);
+  }
+
+  /** A call may start only if its worst case still fits in what the message has left. */
+  fits(worst: number): boolean {
+    return this.spent + this.inDoubt + worst <= this.granted;
+  }
+
+  /** Counts a finished call: its real cost, never more than its worst case. */
+  record(worst: number, actual: number): void {
+    // Should not happen (the worst case is an upper bound). If it does, the log says so and the
+    // count stays at the worst case: the daily limit is not exceeded in the count.
+    if (actual > worst) logger.warn({ excess: actual - worst }, "chat call cost more than its worst case");
+    this.spent += Math.min(actual, worst);
+    this.callsMade += 1;
+  }
 }
 
 /**
- * Wraps the model so that no call reaches the API without its worst-case cost reserved in the
- * user's day first. When the call ends, the reservation is replaced by the real cost.
+ * Wraps the model so that a call only reaches the API while its worst case fits in the message's
+ * reservation. Nothing here touches the database: the reservation was made before the first call
+ * and is settled once, when the message ends (answer.ts).
  */
-export function meteredModel(model: ChatModel, budget: Budget): ChatModel {
-  let callsMade = 0;
+export function meteredModel(model: ChatModel, budget: MessageBudget): ChatModel {
   return {
     async respond(request) {
-      const reserved = reservationFor(request, budget.maxOutputTokens);
-      const hold = await reserveTokens(budget.db, reserved, budget.tokensPerDay, budget.now());
-      if (!hold) throw new BudgetExhausted(callsMade);
+      const worst = budget.worstCase(request);
+      if (!budget.fits(worst)) throw new BudgetExhausted(budget.callsMade);
       try {
         const reply = await model.respond(request);
-        callsMade += 1;
-        await settle(budget, hold, reserved, tokensOf(reply));
+        budget.record(worst, tokensOf(reply));
         return reply;
       } catch (error) {
-        // A call that was not billed gives its reservation back at once. One in doubt keeps it, but
-        // only until it expires (HOLD_TTL_MS), not for the rest of the day.
-        if (!mayHaveBeenBilled(error)) await settleTokens(budget.db, hold, 0, budget.now());
+        // A call that was not billed costs nothing. One in doubt counts at its worst case for a while.
+        if (mayHaveBeenBilled(error)) budget.inDoubt += worst;
         throw error;
       }
     },
   };
-}
-
-async function settle(budget: Budget, hold: string, reserved: number, actual: number): Promise<void> {
-  // Should not happen (the reservation is an upper bound). If it does, the excess is recorded in
-  // full and the log says so; see settleTokens for what that means for the limit.
-  if (actual > reserved) logger.warn({ excess: actual - reserved }, "chat call cost more than its reservation");
-  await settleTokens(budget.db, hold, actual, budget.now());
 }

@@ -2,7 +2,9 @@ import Anthropic from "@anthropic-ai/sdk";
 import { DEFAULT_CHAT_MODEL } from "@/server/env";
 import type { ChatModel, ModelRequest } from "./conversation";
 
-const TIMEOUT_MS = 120_000;
+// With every call of a message running into this, the message still ends before its reservation
+// expires (HOLD_TTL_MS in usage.ts); a test checks that.
+export const TIMEOUT_MS = 90_000;
 
 type Params = Anthropic.Beta.MessageCreateParamsNonStreaming;
 

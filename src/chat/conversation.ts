@@ -87,6 +87,11 @@ async function runTools(toolbox: ChatToolbox, reply: Reply, progress: Progress):
   return results;
 }
 
+/** The first request a turn will send: what its budget is sized by, before any call is made. */
+export function firstRequest(toolbox: ChatToolbox, system: string, history: ChatTurn[]): ModelRequest {
+  return { system, tools: toolbox.definitions, messages: history.map(toMessage) };
+}
+
 /**
  * Answers the user's last message: asks the model, runs the tools it requests and feeds the
  * results back, until it answers in text or the call limit is reached.

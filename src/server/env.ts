@@ -20,6 +20,8 @@ const envSchema = z.object({
   // Spending limits per account. Every message is a paid API call, so the defaults are low.
   CHAT_MESSAGES_PER_HOUR: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(1000).default(20)),
   CHAT_TOKENS_PER_DAY: z.preprocess(blankAsUnset, z.coerce.number().int().min(1000).max(100_000_000).default(150_000)),
+  // The most one message may spend, all its model calls together; reserved before the first call.
+  CHAT_TOKENS_PER_MESSAGE: z.preprocess(blankAsUnset, z.coerce.number().int().min(1000).max(100_000_000).default(60_000)),
   // Ceiling for one model answer (it includes the model's reasoning).
   CHAT_MAX_OUTPUT_TOKENS: z.preprocess(blankAsUnset, z.coerce.number().int().min(256).max(16_000).default(2000)),
   CHAT_MODEL: z.preprocess(blankAsUnset, z.string().trim().default(DEFAULT_CHAT_MODEL)),

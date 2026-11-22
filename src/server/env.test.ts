@@ -45,13 +45,14 @@ describe("parseEnv", () => {
   });
 
   it("has conservative chat spending limits by default and reads other ones", () => {
-    expect(parseEnv(valid)).toMatchObject({ CHAT_MESSAGES_PER_HOUR: 20, CHAT_TOKENS_PER_DAY: 150_000, CHAT_MAX_OUTPUT_TOKENS: 2000 });
+    expect(parseEnv(valid)).toMatchObject({ CHAT_MESSAGES_PER_HOUR: 20, CHAT_TOKENS_PER_DAY: 150_000, CHAT_TOKENS_PER_MESSAGE: 60_000, CHAT_MAX_OUTPUT_TOKENS: 2000 });
     expect(parseEnv({ ...valid, CHAT_MESSAGES_PER_HOUR: "5", CHAT_TOKENS_PER_DAY: "50000", CHAT_MAX_OUTPUT_TOKENS: "1000" })).toMatchObject({
       CHAT_MESSAGES_PER_HOUR: 5,
       CHAT_TOKENS_PER_DAY: 50_000,
       CHAT_MAX_OUTPUT_TOKENS: 1000,
     });
-    for (const bad of [{ CHAT_MESSAGES_PER_HOUR: "0" }, { CHAT_TOKENS_PER_DAY: "abc" }, { CHAT_MAX_OUTPUT_TOKENS: "100000" }]) {
+    expect(parseEnv({ ...valid, CHAT_TOKENS_PER_MESSAGE: "20000" }).CHAT_TOKENS_PER_MESSAGE).toBe(20_000);
+    for (const bad of [{ CHAT_MESSAGES_PER_HOUR: "0" }, { CHAT_TOKENS_PER_DAY: "abc" }, { CHAT_TOKENS_PER_MESSAGE: "10" }, { CHAT_MAX_OUTPUT_TOKENS: "100000" }]) {
       expect(() => parseEnv({ ...valid, ...bad })).toThrow(/CHAT_/);
     }
   });

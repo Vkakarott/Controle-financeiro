@@ -9,7 +9,7 @@ import { STOP_MESSAGES } from "./errors";
 import { reservationFor } from "./metering";
 import { PROPOSAL_TTL_MS, signProposal } from "./proposals";
 import { costing, reply, scriptedModel, text, toolUse } from "./testing";
-import { HOLD_TTL_MS, OUT_OF_TOKENS_MIDWAY_MESSAGE, USAGE_MESSAGES, tokensToday } from "./usage";
+import { HOLD_TTL_MS, MESSAGE_BUDGET_MESSAGE, OUT_OF_TOKENS_MIDWAY_MESSAGE, USAGE_MESSAGES, tokensToday } from "./usage";
 
 const root = createTestPrisma();
 const prisma = testUserDb(root);
@@ -21,7 +21,7 @@ const ENABLED: EnabledChatConfig = {
   apiKey: "sk-ant-test-key",
   model: "claude-opus-5-5",
   allowWrites: false,
-  limits: { messagesPerHour: 3, tokensPerDay: 1_000_000 },
+  limits: { messagesPerHour: 3, tokensPerDay: 1_000_000, tokensPerMessage: 60_000 },
   maxOutputTokens: 2000,
 };
 const ASK = JSON.stringify([{ role: "user", text: "Mercado existe?" }]);
@@ -172,28 +172,19 @@ describe("the conversation sent by the browser", () => {
 
 describe("spending limits", () => {
   const answering = () => scriptedModel(costing(100, reply("end_turn", text("oi"))));
-  const withDay = (tokensPerDay: number, messagesPerHour = 100): EnabledChatConfig => ({ ...ENABLED, limits: { messagesPerHour, tokensPerDay } });
+  // A day of `tokensPerDay` tokens, of which one message may take `tokensPerMessage`.
+  const limited = (tokensPerDay: number, tokensPerMessage = 60_000, messagesPerHour = 100): EnabledChatConfig => ({
+    ...ENABLED,
+    limits: { messagesPerHour, tokensPerDay, tokensPerMessage },
+  });
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  // What one call for ASK reserves: measured with another account, so this account's day is untouched.
+  // The worst case of the first call for ASK: measured with another account, so this account's day is untouched.
   async function worstCase(): Promise<number> {
     await createTestUser(root, "probe");
     const probe = answering();
     await answerChat({ ...depsWith(probe), db: testUserDb(root, "probe") }, ASK);
     return reservationFor(probe.requests[0], ENABLED.maxOutputTokens);
-  }
-
-  // Bills every call for exactly what was reserved for it, after a pause that lets parallel requests overlap.
-  function billingTheWorstCase(): ChatModel & { calls: number } {
-    const model = {
-      calls: 0,
-      async respond(request: ModelRequest) {
-        model.calls += 1;
-        await sleep(40);
-        return costing(reservationFor(request, ENABLED.maxOutputTokens), reply("end_turn", text("oi")));
-      },
-    };
-    return model;
   }
 
   it("refuses the message after the hourly limit without calling the model", async () => {
@@ -204,8 +195,7 @@ describe("spending limits", () => {
     expect(model.requests).toHaveLength(ENABLED.limits.messagesPerHour);
   });
 
-  it("reserves the worst case before each call and leaves only the real cost afterwards", async () => {
-    const worst = await worstCase();
+  it("reserves the whole message before its first call and leaves only the real cost when it ends", async () => {
     const seen: number[] = [];
     const model: ChatModel = {
       async respond() {
@@ -216,109 +206,125 @@ describe("spending limits", () => {
 
     expect(await answerChat(depsWith(model), ASK)).toMatchObject({ ok: true, reply: "Pronto." });
 
-    // During the first call the whole worst case is held; during the second, the first call's real cost plus a new reservation.
-    expect(seen[0]).toBe(worst);
-    expect(seen[1]).toBeGreaterThan(600 + ENABLED.maxOutputTokens);
+    // The same reservation is held during every call of the message; nothing is added between calls.
+    expect(seen).toEqual([ENABLED.limits.tokensPerMessage, ENABLED.limits.tokensPerMessage]);
     expect(await tokensToday(prisma, NOW)).toBe(1100);
+    expect(await prisma.chatHold.count()).toBe(0);
   });
 
-  it("does not call the API when the day cannot cover the worst case of the call", async () => {
+  it("does not call the API when the day cannot cover the worst case of the first call", async () => {
     const worst = await worstCase();
     const model = answering();
 
-    expect(await answerChat(depsWith(model, withDay(worst - 1)), ASK)).toEqual({ ok: false, message: USAGE_MESSAGES.out_of_tokens });
+    expect(await answerChat(depsWith(model, limited(worst - 1)), ASK)).toEqual({ ok: false, message: USAGE_MESSAGES.out_of_tokens });
     expect(model.requests).toHaveLength(0);
     expect(await tokensToday(prisma, NOW)).toBe(0);
   });
 
-  it("stops in the middle of a message when the next call no longer fits", async () => {
+  it("gives a message what is left of the day when that covers its first call, and stops it there", async () => {
     const worst = await worstCase();
     const model = scriptedModel(costing(worst, reply("tool_use", toolUse("t1", "list_registry"))), costing(10, reply("end_turn", text("Pronto."))));
 
-    expect(await answerChat(depsWith(model, withDay(worst + 100)), ASK)).toEqual({ ok: false, message: OUT_OF_TOKENS_MIDWAY_MESSAGE });
+    expect(await answerChat(depsWith(model, limited(worst + 100)), ASK)).toEqual({ ok: false, message: OUT_OF_TOKENS_MIDWAY_MESSAGE });
     expect(model.requests).toHaveLength(1);
     expect(await tokensToday(prisma, NOW)).toBe(worst);
   });
 
-  it("never lets parallel messages exceed the daily limit: ten at once, room for three", async () => {
+  it("stops a message that would spend more than one message may, whatever is left of the day", async () => {
     const worst = await worstCase();
-    const limit = 3 * worst + 10;
-    const model = billingTheWorstCase();
+    const model = scriptedModel(costing(worst, reply("tool_use", toolUse("t1", "list_registry"))));
 
-    const answers = await Promise.all(Array.from({ length: 10 }, () => answerChat(depsWith(model, withDay(limit)), ASK)));
-
-    expect(answers.filter((answer) => answer.ok)).toHaveLength(3);
-    expect(answers.filter((answer) => !answer.ok).map((answer) => !answer.ok && answer.message)).toEqual(Array(7).fill(USAGE_MESSAGES.out_of_tokens));
-    expect(model.calls).toBe(3);
-    expect(await tokensToday(prisma, NOW)).toBe(3 * worst);
-    expect(await tokensToday(prisma, NOW)).toBeLessThanOrEqual(limit);
+    expect(await answerChat(depsWith(model, limited(1_000_000, 2 * worst + 100)), ASK)).toEqual({ ok: false, message: MESSAGE_BUDGET_MESSAGE });
+    // Two calls fit in the allowance; the third was never made.
+    expect(model.requests.length).toBeLessThanOrEqual(2);
+    expect(await tokensToday(prisma, NOW)).toBeLessThanOrEqual(2 * worst + 100);
   });
 
-  it("records the excess when a call costs more than it reserved, and then refuses everything until the next day", async () => {
-    const worst = await worstCase();
-    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
-    const overrunning = scriptedModel(costing(worst + 700, reply("end_turn", text("oi"))));
-    const config = withDay(worst + 50);
+  describe("with ten messages at the same time", () => {
+    // Watches the day's count from inside every model call.
+    function watching(limit: number, cost: (request: ModelRequest) => number) {
+      const model = {
+        calls: 0,
+        highest: 0,
+        async respond(request: ModelRequest) {
+          model.calls += 1;
+          model.highest = Math.max(model.highest, await tokensToday(prisma, NOW));
+          await sleep(40);
+          model.highest = Math.max(model.highest, await tokensToday(prisma, NOW));
+          return costing(cost(request), reply("end_turn", text("oi")));
+        },
+      };
+      return { model, limit };
+    }
+    const tenAtOnce = (model: ChatModel, config: EnabledChatConfig) => Promise.all(Array.from({ length: 10 }, () => answerChat(depsWith(model, config), ASK)));
 
-    expect(await answerChat(depsWith(overrunning, config), ASK)).toMatchObject({ ok: true });
+    it("never counts more than the daily limit, during or after: room for three, three run", async () => {
+      const worst = await worstCase();
+      const { model, limit } = watching(3 * worst + 10, (request) => reservationFor(request, ENABLED.maxOutputTokens));
 
-    // Above the limit by exactly that call's excess over its reservation.
-    expect(await tokensToday(prisma, NOW)).toBe(worst + 700);
-    expect(warn.mock.calls).toEqual([[{ excess: 700 }, "chat call cost more than its reservation"]]);
-    expect(await answerChat(depsWith(overrunning, config), ASK)).toEqual({ ok: false, message: USAGE_MESSAGES.out_of_tokens });
-    expect(overrunning.requests).toHaveLength(1);
+      const answers = await tenAtOnce(model, limited(limit, worst));
 
-    const tomorrow: AnswerDeps = { ...depsWith(overrunning, config), now: () => new Date(NOW.getTime() + 24 * 60 * 60 * 1000) };
-    expect(await answerChat(tomorrow, ASK)).toMatchObject({ ok: true });
-  });
+      expect(answers.filter((answer) => answer.ok)).toHaveLength(3);
+      expect(answers.filter((answer) => !answer.ok).map((answer) => !answer.ok && answer.message)).toEqual(Array(7).fill(USAGE_MESSAGES.out_of_tokens));
+      expect(model.calls).toBe(3);
+      expect(model.highest).toBeLessThanOrEqual(limit);
+      expect(await tokensToday(prisma, NOW)).toBe(3 * worst);
+    });
 
-  it("with parallel messages that all overrun, exceeds the limit by one excess per call that ran, and no call starts above it", async () => {
-    const worst = await worstCase();
-    vi.spyOn(logger, "warn").mockImplementation(() => undefined);
-    const EXCESS = 300;
-    const limit = 3 * worst + 10;
-    let calls = 0;
-    const startedAbove: number[] = [];
-    const model: ChatModel = {
-      async respond(request) {
-        calls += 1;
-        const held = await tokensToday(prisma, NOW);
-        if (held > limit) startedAbove.push(held);
-        await sleep(40);
-        return costing(reservationFor(request, ENABLED.maxOutputTokens) + EXCESS, reply("end_turn", text("oi")));
-      },
-    };
+    it("never counts more than the daily limit even if every call reports a cost far above its worst case: the excess is zero, not one per call", async () => {
+      const worst = await worstCase();
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+      const { model, limit } = watching(3 * worst + 10, (request) => 10 * reservationFor(request, ENABLED.maxOutputTokens));
 
-    const answers = await Promise.all(Array.from({ length: 10 }, () => answerChat(depsWith(model, withDay(limit)), ASK)));
+      const answers = await tenAtOnce(model, limited(limit, worst));
 
-    expect(answers.filter((answer) => answer.ok)).toHaveLength(3);
-    expect(calls).toBe(3);
-    expect(startedAbove).toEqual([]);
-    expect(await tokensToday(prisma, NOW)).toBe(3 * (worst + EXCESS));
-    expect(await tokensToday(prisma, NOW)).toBeLessThanOrEqual(limit + calls * EXCESS);
-    expect(await answerChat(depsWith(model, withDay(limit)), ASK)).toEqual({ ok: false, message: USAGE_MESSAGES.out_of_tokens });
+      expect(model.calls).toBe(3);
+      expect(answers.filter((answer) => answer.ok)).toHaveLength(3);
+      expect(model.highest).toBeLessThanOrEqual(limit);
+      expect(await tokensToday(prisma, NOW)).toBe(3 * worst);
+      expect(await tokensToday(prisma, NOW)).toBeLessThanOrEqual(limit);
+      // The overrun is reported, once per call, for the operator.
+      expect(warn.mock.calls).toEqual(Array(3).fill([{ excess: 9 * worst }, "chat call cost more than its worst case"]));
+      // And nothing more fits today.
+      expect(await answerChat(depsWith(answering(), limited(limit, worst)), ASK)).toEqual({ ok: false, message: USAGE_MESSAGES.out_of_tokens });
+    });
+
+    it("never counts more than the daily limit when messages make several calls and share what is left", async () => {
+      const worst = await worstCase();
+      const limit = 4 * worst;
+      let highest = 0;
+      const model: ChatModel = {
+        async respond(request) {
+          highest = Math.max(highest, await tokensToday(prisma, NOW));
+          await sleep(20);
+          const first = request.messages.length === 1;
+          return costing(first ? 900 : 700, first ? reply("tool_use", toolUse("t1", "list_registry")) : reply("end_turn", text("oi")));
+        },
+      };
+
+      const answers = await tenAtOnce(model, limited(limit, 3 * worst));
+
+      expect(highest).toBeLessThanOrEqual(limit);
+      expect(await tokensToday(prisma, NOW)).toBeLessThanOrEqual(limit);
+      expect(await prisma.chatHold.count()).toBe(0);
+      // What stays counted is exactly what the calls that ran reported.
+      const finished = answers.filter((answer) => answer.ok).length;
+      expect(await tokensToday(prisma, NOW)).toBeGreaterThanOrEqual(finished * 1600);
+    });
   });
 
   it("reserves by bytes, so a message full of emoji cannot be under-reserved", async () => {
-    const emoji = JSON.stringify([{ role: "user", text: "💸".repeat(500) }]);
-    const plain = JSON.stringify([{ role: "user", text: "a".repeat(1000) }]);
-    const seen: number[] = [];
-    const model: ChatModel = {
-      async respond() {
-        seen.push(await tokensToday(prisma, NOW));
-        return costing(seen[seen.length - 1], reply("end_turn", text("oi")));
-      },
+    const worstOf = async (content: string): Promise<number> => {
+      const model = answering();
+      await answerChat(depsWith(model), JSON.stringify([{ role: "user", text: content }]));
+      return reservationFor(model.requests[0], ENABLED.maxOutputTokens);
     };
 
-    await answerChat(depsWith(model), plain);
-    await prisma.chatUsage.deleteMany();
-    await answerChat(depsWith(model), emoji);
-
-    // Both texts are 1000 UTF-16 units; the emoji one is 2000 bytes and reserves 1000 more.
-    expect(seen[1] - seen[0]).toBe(1000);
+    // Both texts are 1000 UTF-16 units; the emoji one is 2000 bytes and its worst case is 1000 higher.
+    expect((await worstOf("💸".repeat(500))) - (await worstOf("a".repeat(1000)))).toBe(1000);
   });
 
-  describe("when the call fails", () => {
+  describe("when a call fails", () => {
     const failing = (error: unknown): ChatModel => ({
       respond: async () => {
         throw error;
@@ -329,7 +335,7 @@ describe("spending limits", () => {
       vi.spyOn(logger, "error").mockImplementation(() => undefined);
     });
 
-    it("gives the reservation back at once when the call was not billed", async () => {
+    it("gives the whole reservation back at once when the call was not billed", async () => {
       const notBilled: [string, unknown][] = [
         ["the API answered with an error", Anthropic.APIError.generate(429, { error: { message: "slow down" } }, "slow down", new Headers())],
         ["the API answered with a server error", Anthropic.APIError.generate(529, { error: { message: "overloaded" } }, "overloaded", new Headers())],
@@ -342,9 +348,9 @@ describe("spending limits", () => {
       }
     });
 
-    it("keeps the reservation of a call that timed out, but only for fifteen minutes", async () => {
+    it("counts a call that timed out at its worst case, but only for fifteen minutes", async () => {
       const worst = await worstCase();
-      const config = withDay(worst + 10);
+      const config = limited(worst + 10);
 
       await answerChat(depsWith(failing(new Anthropic.APIConnectionTimeoutError({ message: "timed out" })), config), ASK);
       expect(await tokensToday(prisma, NOW)).toBe(worst);
@@ -359,7 +365,7 @@ describe("spending limits", () => {
       expect(await tokensToday(prisma, NOW)).toBe(100);
     });
 
-    it("gives back the reservations of every failed call of a message with several calls", async () => {
+    it("keeps what the earlier calls of the message cost and gives back the rest", async () => {
       let call = 0;
       const model: ChatModel = {
         async respond() {
@@ -370,7 +376,6 @@ describe("spending limits", () => {
       };
 
       expect(await answerChat(depsWith(model), ASK)).toMatchObject({ ok: false });
-      // The first call was billed and stays; the second, which failed, left nothing behind.
       expect(await tokensToday(prisma, NOW)).toBe(300);
       expect(await prisma.chatHold.count()).toBe(0);
     });

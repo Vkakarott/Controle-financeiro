@@ -7,6 +7,7 @@ const ENV = {
   CHAT_ALLOW_WRITES: false,
   CHAT_MESSAGES_PER_HOUR: 20,
   CHAT_TOKENS_PER_DAY: 150_000,
+  CHAT_TOKENS_PER_MESSAGE: 60_000,
   CHAT_MAX_OUTPUT_TOKENS: 2000,
 };
 
@@ -21,7 +22,7 @@ describe("chatConfig", () => {
       apiKey: "key",
       model: "claude-opus-5-5",
       allowWrites: false,
-      limits: { messagesPerHour: 20, tokensPerDay: 150_000 },
+      limits: { messagesPerHour: 20, tokensPerDay: 150_000, tokensPerMessage: 60_000 },
       maxOutputTokens: 2000,
     });
   });

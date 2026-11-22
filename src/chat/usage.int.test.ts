@@ -1,20 +1,22 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createTestPrisma, createTestUser, resetWithUser, testUserDb } from "@/server/testing/db";
-import { HOLD_TTL_MS, admitMessage, dayOf, hourOf, releaseExpiredHolds, reserveTokens, settleTokens, tokensToday } from "./usage";
+import { HOLD_TTL_MS, admitMessage, dayOf, hourOf, releaseExpiredHolds, reserveForMessage, settleMessage, tokensToday } from "./usage";
 
 const root = createTestPrisma();
 const OTHER = "other-user";
 const ana = testUserDb(root);
 const bia = testUserDb(root, OTHER);
 const NOW = new Date("2026-11-22T18:30:00.000Z");
-const LIMITS = { messagesPerHour: 3, tokensPerDay: 1000 };
+const LIMITS = { messagesPerHour: 3, tokensPerDay: 1000, tokensPerMessage: 1000 };
 const at = (iso: string): Date => new Date(iso);
+
+const BIG = 1_000_000_000;
 
 // Tokens really spent: reserved and settled for the same amount.
 async function spend(db: typeof ana, tokens: number, now: Date): Promise<void> {
-  const hold = await reserveTokens(db, tokens, 1_000_000_000, now);
-  if (!hold) throw new Error("reservation refused");
-  await settleTokens(db, hold, tokens, now);
+  const reservation = await reserveForMessage(db, { want: tokens, min: tokens, limit: BIG }, now);
+  if (!reservation) throw new Error("reservation refused");
+  await settleMessage(db, reservation.id, { spent: tokens, inDoubt: 0, limit: BIG }, now);
 }
 
 beforeEach(async () => {
@@ -81,106 +83,131 @@ describe("admitMessage", () => {
   });
 });
 
-describe("reserveTokens", () => {
+describe("reserveForMessage", () => {
   const LIMIT = 1000;
-  const granted = async (amount: number, db = ana, now = NOW): Promise<boolean> => (await reserveTokens(db, amount, LIMIT, now)) !== null;
+  const reserve = (want: number, min = want, db = ana, now = NOW) => reserveForMessage(db, { want, min, limit: LIMIT }, now);
 
-  it("reserves while the day's total fits and refuses, without changing anything, when it would not", async () => {
-    expect(await granted(600)).toBe(true);
-    expect(await granted(400)).toBe(true);
-    expect(await granted(1)).toBe(false);
+  it("reserves what the message wants while it fits in the day", async () => {
+    expect(await reserve(600)).toMatchObject({ granted: 600 });
+    expect(await reserve(400)).toMatchObject({ granted: 400 });
     expect(await tokensToday(ana, NOW)).toBe(1000);
     expect(await ana.chatHold.count()).toBe(2);
   });
 
-  it("refuses a first reservation larger than the whole day", async () => {
-    expect(await granted(LIMIT + 1)).toBe(false);
-    expect(await ana.chatUsage.count()).toBe(0);
-    expect(await ana.chatHold.count()).toBe(0);
+  it("reserves what is left of the day when that is less than wanted but enough for the first call", async () => {
+    await reserve(700);
+    expect(await reserve(600, 200)).toMatchObject({ granted: 300 });
+    expect(await tokensToday(ana, NOW)).toBe(1000);
   });
 
-  it("never lets parallel reservations exceed the limit between them", async () => {
-    const results = await Promise.all(Array.from({ length: 10 }, () => granted(300)));
+  it("reserves nothing when what is left does not cover the first call", async () => {
+    await reserve(700);
+    expect(await reserve(600, 301)).toBeNull();
+    expect(await reserve(LIMIT + 1, LIMIT + 1, bia)).toBeNull();
 
-    expect(results.filter(Boolean)).toHaveLength(3);
+    expect(await tokensToday(ana, NOW)).toBe(700);
+    expect(await ana.chatHold.count()).toBe(1);
+    expect(await tokensToday(bia, NOW)).toBe(0);
+  });
+
+  it("never lets parallel messages hold more than the limit between them", async () => {
+    const results = await Promise.all(Array.from({ length: 10 }, () => reserve(300, 300)));
+    const granted = results.flatMap((reservation) => (reservation ? [reservation.granted] : []));
+
+    expect(granted).toEqual([300, 300, 300]);
     expect(await tokensToday(ana, NOW)).toBe(900);
     expect(await ana.chatHold.count()).toBe(3);
   });
 
+  it("splits what is left among parallel messages without ever passing the limit", async () => {
+    const results = await Promise.all(Array.from({ length: 10 }, () => reserve(300, 50)));
+    const granted = results.flatMap((reservation) => (reservation ? [reservation.granted] : []));
+
+    expect(granted.sort((x, y) => y - x)).toEqual([300, 300, 300, 100]);
+    expect(await tokensToday(ana, NOW)).toBe(LIMIT);
+  });
+
   it("keeps each user's day apart and starts a new day at midnight UTC", async () => {
-    await granted(1000);
-    expect(await granted(1000, bia)).toBe(true);
-    expect(await granted(1000, ana, at("2026-11-23T00:00:00.000Z"))).toBe(true);
+    await reserve(1000);
+    expect(await reserve(1000, 1000, bia)).not.toBeNull();
+    expect(await reserve(1000, 1000, ana, at("2026-11-23T00:00:00.000Z"))).not.toBeNull();
   });
 });
 
-describe("settleTokens", () => {
-  const reserve = async (amount: number, limit = 1000, now = NOW): Promise<string> => {
-    const hold = await reserveTokens(ana, amount, limit, now);
-    if (!hold) throw new Error("reservation refused");
-    return hold;
+describe("settleMessage", () => {
+  const LIMIT = 1000;
+  const reserve = async (want: number, now = NOW): Promise<string> => {
+    const reservation = await reserveForMessage(ana, { want, min: want, limit: LIMIT }, now);
+    if (!reservation) throw new Error("reservation refused");
+    return reservation.id;
   };
+  const settle = (id: string, spent: number, inDoubt = 0, now = NOW, db = ana) => settleMessage(db, id, { spent, inDoubt, limit: LIMIT }, now);
 
-  it("leaves only what the call cost and makes room for another reservation", async () => {
-    await settleTokens(ana, await reserve(800), 150, NOW);
+  it("leaves only what the message cost and makes room for another", async () => {
+    await settle(await reserve(800), 150);
 
     expect(await tokensToday(ana, NOW)).toBe(150);
     expect(await ana.chatHold.count()).toBe(0);
-    expect(await reserveTokens(ana, 800, 1000, NOW)).not.toBeNull();
+    expect(await reserveForMessage(ana, { want: 800, min: 800, limit: LIMIT }, NOW)).not.toBeNull();
   });
 
-  it("gives everything back for a call that was not billed", async () => {
-    await settleTokens(ana, await reserve(800), 0, NOW);
+  it("gives everything back for a message that cost nothing", async () => {
+    await settle(await reserve(800), 0);
     expect(await tokensToday(ana, NOW)).toBe(0);
   });
 
-  it("records the whole excess when a call cost more than was set aside, and then refuses new reservations", async () => {
-    await settleTokens(ana, await reserve(900), 1160, NOW);
+  it("never counts more than was reserved, whatever cost is reported", async () => {
+    await settle(await reserve(900), 5000);
+    expect(await tokensToday(ana, NOW)).toBe(900);
 
-    expect(await tokensToday(ana, NOW)).toBe(1160);
-    expect(await reserveTokens(ana, 1, 1000, NOW)).toBeNull();
-    expect(await admitMessage(ana, { messagesPerHour: 10, tokensPerDay: 1000 }, NOW)).toBe("out_of_tokens");
+    await settle(await reserve(100), 100, 5000);
+    expect(await tokensToday(ana, NOW)).toBe(LIMIT);
   });
 
-  it("corrects the day of the reservation even when the call ends after midnight", async () => {
-    const hold = await reserve(500);
-    await settleTokens(ana, hold, 120, at("2026-11-23T00:00:05.000Z"));
+  it("corrects the day of the reservation even when the message ends after midnight", async () => {
+    await settle(await reserve(500), 120, 0, at("2026-11-23T00:00:05.000Z"));
 
     expect(await tokensToday(ana, NOW)).toBe(120);
     expect(await tokensToday(ana, at("2026-11-23T00:00:05.000Z"))).toBe(0);
   });
 
-  it("settles once: a second settlement of the same reservation only adds its own cost", async () => {
-    const hold = await reserve(500);
-    await settleTokens(ana, hold, 100, NOW);
-    await settleTokens(ana, hold, 0, NOW);
-    expect(await tokensToday(ana, NOW)).toBe(100);
-  });
-
   it("cannot settle another user's reservation", async () => {
-    const hold = await reserve(500);
-    await settleTokens(bia, hold, 0, NOW);
+    const id = await reserve(500);
+    await settle(id, 0, 0, NOW, bia);
 
     expect(await tokensToday(ana, NOW)).toBe(500);
     expect(await ana.chatHold.count()).toBe(1);
+    expect(await tokensToday(bia, NOW)).toBe(0);
+  });
+
+  it("keeps a call in doubt counted for fifteen minutes on top of what was spent, then lets it go", async () => {
+    await settle(await reserve(800), 100, 300);
+
+    expect(await tokensToday(ana, NOW)).toBe(400);
+    expect(await ana.chatHold.findMany()).toMatchObject([{ tokens: 300 }]);
+
+    await releaseExpiredHolds(ana, new Date(NOW.getTime() + HOLD_TTL_MS));
+    expect(await tokensToday(ana, NOW)).toBe(100);
+    expect(await ana.chatHold.count()).toBe(0);
   });
 });
 
 describe("reservations that never report back", () => {
   const LIMIT = 1000;
   const after = (ms: number): Date => new Date(NOW.getTime() + ms);
+  const reserve = (want: number, now = NOW, db = ana) => reserveForMessage(db, { want, min: want, limit: LIMIT }, now);
 
   it("count for fifteen minutes and then stop counting, at the next reservation or message", async () => {
-    await reserveTokens(ana, 900, LIMIT, NOW);
+    await reserve(900);
 
-    expect(await reserveTokens(ana, 200, LIMIT, after(HOLD_TTL_MS - 1000))).toBeNull();
-    expect(await reserveTokens(ana, 200, LIMIT, after(HOLD_TTL_MS))).not.toBeNull();
+    expect(await reserve(200, after(HOLD_TTL_MS - 1000))).toBeNull();
+    expect(await reserve(200, after(HOLD_TTL_MS))).not.toBeNull();
     expect(await tokensToday(ana, NOW)).toBe(200);
   });
 
   it("are released by a new message too, so the user is not locked out for the day", async () => {
-    await reserveTokens(ana, 1000, LIMIT, NOW);
-    const limits = { messagesPerHour: 10, tokensPerDay: LIMIT };
+    await reserve(1000);
+    const limits = { messagesPerHour: 10, tokensPerDay: LIMIT, tokensPerMessage: LIMIT };
 
     expect(await admitMessage(ana, limits, after(60_000))).toBe("out_of_tokens");
     expect(await admitMessage(ana, limits, after(HOLD_TTL_MS))).toBe("ok");
@@ -188,8 +215,8 @@ describe("reservations that never report back", () => {
   });
 
   it("are released once even when several requests notice at the same time", async () => {
-    await reserveTokens(ana, 400, LIMIT, NOW);
-    await reserveTokens(ana, 300, LIMIT, NOW);
+    await reserve(400);
+    await reserve(300);
 
     await Promise.all(Array.from({ length: 8 }, () => releaseExpiredHolds(ana, after(HOLD_TTL_MS))));
 
@@ -198,23 +225,26 @@ describe("reservations that never report back", () => {
   });
 
   it("leave other reservations and other users alone", async () => {
-    await reserveTokens(ana, 400, LIMIT, NOW);
-    const recent = await reserveTokens(ana, 300, LIMIT, after(10 * 60_000));
-    await reserveTokens(bia, 500, LIMIT, NOW);
+    await reserve(400);
+    const recent = await reserve(300, after(10 * 60_000));
+    await reserve(500, NOW, bia);
 
     await releaseExpiredHolds(ana, after(HOLD_TTL_MS));
 
     expect(await tokensToday(ana, NOW)).toBe(300);
-    expect((await ana.chatHold.findMany()).map((hold) => hold.id)).toEqual([recent]);
+    expect((await ana.chatHold.findMany()).map((hold) => hold.id)).toEqual([recent?.id]);
     expect(await tokensToday(bia, NOW)).toBe(500);
   });
 
-  it("add the real cost to the day if the call reports back after its reservation expired", async () => {
-    const hold = await reserveTokens(ana, 900, LIMIT, NOW);
+  it("if the message reports back after its reservation expired, count its cost only up to the limit", async () => {
+    const late = await reserve(900);
     await releaseExpiredHolds(ana, after(HOLD_TTL_MS));
+    // Meanwhile another message took the room.
+    const other = await reserveForMessage(ana, { want: 800, min: 800, limit: LIMIT }, after(HOLD_TTL_MS));
+    await settleMessage(ana, other?.id ?? "", { spent: 800, inDoubt: 0, limit: LIMIT }, after(HOLD_TTL_MS));
 
-    await settleTokens(ana, hold ?? "", 250, after(HOLD_TTL_MS + 1000));
+    await settleMessage(ana, late?.id ?? "", { spent: 250, inDoubt: 0, limit: LIMIT }, after(HOLD_TTL_MS + 1000));
 
-    expect(await tokensToday(ana, NOW)).toBe(250);
+    expect(await tokensToday(ana, NOW)).toBe(LIMIT);
   });
 });

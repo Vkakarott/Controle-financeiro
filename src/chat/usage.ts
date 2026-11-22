@@ -1,9 +1,10 @@
-import { randomUUID } from "node:crypto";
 import type { UserDb } from "@/server/db/user-db";
 
 export interface UsageLimits {
   messagesPerHour: number;
   tokensPerDay: number;
+  /** The most one message (all its model calls together) may spend. */
+  tokensPerMessage: number;
 }
 
 export type Admission = "ok" | "too_many_messages" | "out_of_tokens";
@@ -13,8 +14,9 @@ export const USAGE_MESSAGES: Record<Exclude<Admission, "ok">, string> = {
   out_of_tokens: "Você atingiu o limite diário de uso do chat. Ele volta amanhã.",
 };
 
-// When the day runs out between two model calls of the same message.
+// When the budget runs out between two model calls of the same message.
 export const OUT_OF_TOKENS_MIDWAY_MESSAGE = "Você atingiu o limite diário de uso do chat no meio desta resposta, que ficou incompleta. Ele volta amanhã.";
+export const MESSAGE_BUDGET_MESSAGE = "Esta resposta atingiu o limite de uso por mensagem e ficou incompleta. Peça algo mais específico.";
 
 // Periods are UTC: "h:2026-11-22T18" and "d:2026-11-22".
 export const hourOf = (now: Date): string => `h:${now.toISOString().slice(0, 13)}`;
@@ -57,8 +59,9 @@ export async function admitMessage(db: UserDb, limits: UsageLimits, now: Date): 
   return "ok";
 }
 
-// How long a reservation counts when its call never reports back (the process died, or the call
-// timed out and nobody knows whether it was billed). A call itself is cut off after two minutes.
+// How long a reservation counts when its message never reports back (the process died), or when a
+// call timed out and nobody knows whether it was billed. It must outlast the longest possible
+// message (every model call running into its timeout); a test checks that.
 export const HOLD_TTL_MS = 15 * 60 * 1000;
 
 /**
@@ -77,58 +80,86 @@ export async function releaseExpiredHolds(db: UserDb, now: Date): Promise<void> 
     FROM sums WHERE u."userId" = ${db.$userId} AND u."period" = sums."period"`;
 }
 
+export interface MessageReservation {
+  id: string;
+  /** Tokens set aside for the message: the most it may spend. */
+  granted: number;
+}
+
+interface ReservationRequest {
+  /** What the message would like to have. */
+  want: number;
+  /** What it needs at least (the worst case of its first call); below this nothing is reserved. */
+  min: number;
+  limit: number;
+}
+
 /**
- * Sets `amount` tokens aside in the user's day, only if the day's total stays within `limit`, and
- * returns the reservation's id (null when it does not fit; nothing is reserved then). One atomic
- * statement: requests running in parallel, on any number of instances, cannot reserve more than
- * the limit between them. The reservation expires by itself after HOLD_TTL_MS.
+ * Sets tokens aside in the user's day for one whole message, before any of its model calls: `want`
+ * if it fits in what is left of the day, otherwise what is left, and nothing if that is below
+ * `min`. Runs under a lock on the user's day, so messages in parallel, on any number of instances,
+ * can never hold more than the limit between them. The reservation expires by itself after
+ * HOLD_TTL_MS.
  */
-export async function reserveTokens(db: UserDb, amount: number, limit: number, now: Date): Promise<string | null> {
-  const tokens = Math.max(0, Math.ceil(amount));
-  if (tokens > limit) return null;
+export async function reserveForMessage(db: UserDb, request: ReservationRequest, now: Date): Promise<MessageReservation | null> {
   await releaseExpiredHolds(db, now);
-  const id = randomUUID();
-  const releaseAt = new Date(now.getTime() + HOLD_TTL_MS);
-  const rows = await db.$queryRaw<{ id: string }[]>`
-    WITH granted AS (
-      INSERT INTO "ChatUsage" AS u ("userId", "period", "messages", "tokens")
-      VALUES (${db.$userId}, ${dayOf(now)}, 0, ${tokens})
-      ON CONFLICT ("userId", "period") DO UPDATE SET "tokens" = u."tokens" + ${tokens}
-        WHERE u."tokens" + ${tokens} <= ${limit}
-      RETURNING 1
-    )
-    INSERT INTO "ChatHold" ("id", "userId", "period", "tokens", "releaseAt")
-    SELECT ${id}, ${db.$userId}, ${dayOf(now)}, ${tokens}, ${releaseAt}::timestamp(3) FROM granted
-    RETURNING "id"`;
-  return rows.length > 0 ? id : null;
+  const period = dayOf(now);
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw`
+      INSERT INTO "ChatUsage" ("userId", "period", "messages", "tokens") VALUES (${db.$userId}, ${period}, 0, 0)
+      ON CONFLICT ("userId", "period") DO NOTHING`;
+    const [day] = await tx.$queryRaw<{ tokens: number }[]>`
+      SELECT "tokens" FROM "ChatUsage" WHERE "userId" = ${db.$userId} AND "period" = ${period} FOR UPDATE`;
+    const granted = Math.min(Math.ceil(request.want), request.limit - day.tokens);
+    if (granted < request.min || granted <= 0) return null;
+
+    await tx.chatUsage.update({ where: { userId_period: { userId: db.$userId, period } }, data: { tokens: { increment: granted } } });
+    const hold = await tx.chatHold.create({ data: { period, tokens: granted, releaseAt: new Date(now.getTime() + HOLD_TTL_MS) } });
+    return { id: hold.id, granted };
+  });
 }
 
-async function addToDay(db: UserDb, period: string, tokens: number): Promise<void> {
-  await db.$executeRaw`
-    INSERT INTO "ChatUsage" AS u ("userId", "period", "messages", "tokens")
-    VALUES (${db.$userId}, ${period}, 0, ${tokens})
-    ON CONFLICT ("userId", "period") DO UPDATE SET "tokens" = u."tokens" + ${tokens}`;
+interface Settlement {
+  /** What the message's calls cost. */
+  spent: number;
+  /** The worst case of a call whose outcome is unknown (it timed out): counted for HOLD_TTL_MS more. */
+  inDoubt: number;
+  limit: number;
 }
 
 /**
- * Ends a reservation: removes it and leaves in the day what the call really cost (0 for a call
- * that was not billed). If the reservation had already expired and been released, the real cost
- * is simply added to the day.
+ * Ends a message's reservation, leaving in the day what the message cost. It only ever gives
+ * tokens back: what stays counted is never more than what was reserved.
  *
- * The guarantee for the daily limit: a call only starts with its reservation inside the limit, so
- * the day's total exceeds the limit only if a call costs more than it reserved, and then by exactly
- * that call's excess (one excess per call that was already running; with one message at a time,
- * one). The excess is recorded in full, never clamped away, so from then on every reservation and
- * every new message is refused until the next day.
+ * The guarantee for the daily limit, exactly: the total counted for a day never exceeds the limit,
+ * with any number of messages in parallel. Reservations are made under a lock and never exceed
+ * what is left of the day; a model call only starts if its worst case still fits in its message's
+ * reservation; and settling only lowers the count. What this does not cover is the real bill being
+ * higher than the count: that needs a call to cost more than its worst case (one token per byte of
+ * the request, plus a framing allowance and the answer ceiling), which is logged if it ever happens.
  */
-export async function settleTokens(db: UserDb, holdId: string, actual: number, now: Date): Promise<void> {
-  const cost = Math.max(0, Math.round(actual));
-  const corrected = await db.$executeRaw`
-    WITH hold AS (
-      DELETE FROM "ChatHold" WHERE "id" = ${holdId} AND "userId" = ${db.$userId}
-      RETURNING "period", "tokens"
-    )
-    UPDATE "ChatUsage" u SET "tokens" = GREATEST(0, u."tokens" + ${cost} - hold."tokens")
-    FROM hold WHERE u."userId" = ${db.$userId} AND u."period" = hold."period"`;
-  if (corrected === 0 && cost > 0) await addToDay(db, dayOf(now), cost);
+export async function settleMessage(db: UserDb, holdId: string, settlement: Settlement, now: Date): Promise<void> {
+  const spent = Math.max(0, Math.round(settlement.spent));
+  await db.$transaction(async (tx) => {
+    const [hold] = await tx.$queryRaw<{ period: string; tokens: number }[]>`
+      DELETE FROM "ChatHold" WHERE "id" = ${holdId} AND "userId" = ${db.$userId} RETURNING "period", "tokens"`;
+    // The reservation expired and was released before the message ended: count what fits below the limit.
+    if (!hold) return void (await addWithinLimit(tx, db.$userId, dayOf(now), spent, settlement.limit));
+
+    const counted = Math.min(spent, hold.tokens);
+    const doubt = Math.min(Math.max(0, Math.round(settlement.inDoubt)), hold.tokens - counted);
+    await tx.$executeRaw`
+      UPDATE "ChatUsage" SET "tokens" = GREATEST(0, "tokens" - ${hold.tokens}::int + ${counted + doubt}::int)
+      WHERE "userId" = ${db.$userId} AND "period" = ${hold.period}`;
+    if (doubt > 0) await tx.chatHold.create({ data: { period: hold.period, tokens: doubt, releaseAt: new Date(now.getTime() + HOLD_TTL_MS) } });
+  });
+}
+
+type RawTx = Pick<UserDb, "$executeRaw">;
+
+async function addWithinLimit(tx: RawTx, userId: string, period: string, tokens: number, limit: number): Promise<void> {
+  if (tokens <= 0) return;
+  await tx.$executeRaw`
+    INSERT INTO "ChatUsage" AS u ("userId", "period", "messages", "tokens") VALUES (${userId}, ${period}, 0, LEAST(${tokens}::int, ${limit}::int))
+    ON CONFLICT ("userId", "period") DO UPDATE SET "tokens" = LEAST(GREATEST(u."tokens", ${limit}::int), u."tokens" + ${tokens}::int)`;
 }
