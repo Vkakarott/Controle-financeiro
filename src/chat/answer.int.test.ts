@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { logger } from "@/server/logger";
-import { createTestPrisma, resetWithUser, testUserDb } from "@/server/testing/db";
+import { createTestPrisma, createTestUser, resetWithUser, testUserDb } from "@/server/testing/db";
 import { SIGNED_OUT_MESSAGE, answerChat, answerUser, type AnswerDeps } from "./answer";
 import { CHAT_NOT_ALLOWED_MESSAGE, CHAT_UNAVAILABLE_MESSAGE, type ChatConfig, type EnabledChatConfig } from "./config";
 import type { ChatModel } from "./conversation";
@@ -113,5 +113,29 @@ describe("answerUser", () => {
 
   it("answers an allowed account", async () => {
     expect(await answerUser(ALLOWED, depsWith(scriptedModel(reply("end_turn", text("oi")))), ASK)).toEqual({ ok: true, reply: "oi" });
+  });
+});
+
+describe("the chat of two users", () => {
+  it("lets the model reach only the data of the user who is asking", async () => {
+    const OTHER = "other-user";
+    await createTestUser(root, OTHER);
+    await prisma.category.create({ data: { name: "Categoria-da-Ana" } });
+    const asBia: AnswerDeps = { ...depsWith(scriptedModel(reply("tool_use", toolUse("t1", "list_registry")), reply("end_turn", text("Nada.")))), db: testUserDb(root, OTHER) };
+    const model = asBia.model(ENABLED) as ReturnType<typeof scriptedModel>;
+
+    expect(await answerUser(ALLOWED, asBia, ASK)).toEqual({ ok: true, reply: "Nada." });
+    expect(JSON.stringify(model.requests)).not.toContain("Categoria-da-Ana");
+  });
+
+  it("writes for the user who is asking, never for another", async () => {
+    const OTHER = "other-user";
+    await createTestUser(root, OTHER);
+    const model = scriptedModel(reply("tool_use", toolUse("t1", "create_category", { name: "Lazer" })), reply("end_turn", text("Criada.")));
+    const asBia: AnswerDeps = { ...depsWith(model, { ...ENABLED, allowWrites: true }), db: testUserDb(root, OTHER) };
+
+    await answerUser(ALLOWED, asBia, ASK);
+
+    expect((await root.category.findMany()).map((c) => c.userId)).toEqual([OTHER]);
   });
 });
