@@ -9,10 +9,12 @@ import { assertTestDatabaseUrl } from "@/server/testing/db";
 // as it exists today (one owner), then multi_user itself.
 const MIGRATIONS_DIR = join(process.cwd(), "prisma", "migrations");
 const TARGET = "20261122000000_multi_user";
-const SCRATCH = "finance_migration_test";
 const USER_TABLES = ["Settings", "Category", "Invoice", "RecurringTemplate", "InstallmentPlan", "Expense", "Income", "Reservation", "BalanceAdjustment", "LedgerEvent", "AccessToken"];
 
 const baseUrl = assertTestDatabaseUrl(process.env.DATABASE_URL_TEST);
+// A scratch database next to the test one, named after it, so two test runs against different test
+// databases on the same server do not share it.
+const SCRATCH = new URL(baseUrl).pathname.replace("/", "").replace(/_test$/, "_migration_test");
 const scratchUrl = (() => {
   const url = new URL(baseUrl);
   url.pathname = `/${SCRATCH}`;
