@@ -42,3 +42,11 @@ export async function answerChat(deps: AnswerDeps, input: unknown): Promise<Chat
     return { ok: false, message: apiErrorMessage(error) };
   }
 }
+
+export const SIGNED_OUT_MESSAGE = "Sua sessão expirou. Entre de novo para usar o chat.";
+
+/** The entry point for the server action: only the owner's session reaches the model. */
+export async function answerOwner(authenticated: boolean, deps: AnswerDeps, input: unknown): Promise<ChatAnswer> {
+  if (!authenticated) return { ok: false, message: SIGNED_OUT_MESSAGE };
+  return answerChat(deps, input);
+}

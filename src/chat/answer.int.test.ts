@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { logger } from "@/server/logger";
 import { createTestPrisma, resetDatabase } from "@/server/testing/db";
-import { answerChat, type AnswerDeps } from "./answer";
+import { SIGNED_OUT_MESSAGE, answerChat, answerOwner, type AnswerDeps } from "./answer";
 import { CHAT_UNAVAILABLE_MESSAGE, type ChatConfig } from "./config";
 import type { ChatModel } from "./conversation";
 import { STOP_MESSAGES } from "./errors";
@@ -92,5 +92,17 @@ describe("answerChat", () => {
     await answerChat(depsWith(model), ASK);
 
     expect(info.mock.calls).toEqual([[{ status: "answered", toolsUsed: ["list_registry"] }, "chat turn finished"]]);
+  });
+});
+
+describe("answerOwner", () => {
+  it("refuses a request without the owner's session before anything else runs", async () => {
+    const model = scriptedModel(reply("end_turn", text("oi")));
+    expect(await answerOwner(false, depsWith(model), ASK)).toEqual({ ok: false, message: SIGNED_OUT_MESSAGE });
+    expect(model.requests).toHaveLength(0);
+  });
+
+  it("answers the owner", async () => {
+    expect(await answerOwner(true, depsWith(scriptedModel(reply("end_turn", text("oi")))), ASK)).toEqual({ ok: true, reply: "oi" });
   });
 });
