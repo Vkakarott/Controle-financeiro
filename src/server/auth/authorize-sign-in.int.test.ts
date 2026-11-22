@@ -86,6 +86,22 @@ describe("authorizeSignIn", () => {
     expect(clientVisibleUser(lockedAddress)).toBe(wrongPassword);
   });
 
+  it("compares the password on a locked account and on a locked address, like a wrong password does", async () => {
+    await fail(ACCOUNT_POLICY.limit, BAD, "2.2.2.2");
+    await fail(IP_POLICY.limit, { email: "not-an-email" }, "6.6.6.6");
+    const compare = vi.spyOn(bcrypt, "compare");
+
+    const wrongPassword = await authorizeSignIn(prisma, { email: "other@example.com", password: "p" }, "1.1.1.1", NOW);
+    const lockedAccount = await authorizeSignIn(prisma, GOOD, "3.3.3.3", NOW);
+    const lockedAddress = await authorizeSignIn(prisma, { email: "x@example.com", password: "p" }, "6.6.6.6", NOW);
+
+    expect([wrongPassword.status, lockedAccount.status, lockedAddress.status]).toEqual(["invalid", "throttled", "throttled"]);
+    expect(compare).toHaveBeenCalledTimes(3);
+    expect(compare.mock.calls.map(([password]) => password)).toEqual(["p", GOOD.password, "p"]);
+    expect(clientVisibleUser(lockedAccount)).toBe(clientVisibleUser(wrongPassword));
+    expect(clientVisibleUser(lockedAddress)).toBe(clientVisibleUser(wrongPassword));
+  });
+
   it("logs why an attempt was refused, without the e-mail or the address", async () => {
     const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
 

@@ -35,9 +35,10 @@ async function refusal(
 }
 
 /**
- * Sign-in with attempt limits per address and per account. A throttled attempt does not check the
- * password at all. A successful one clears both counters. Why an attempt was refused goes only to
- * the log, without the e-mail or the address.
+ * Sign-in with attempt limits per address and per account. A successful one clears both counters.
+ * A throttled attempt still looks the user up and compares the password, then throws the result
+ * away: it costs the same as a wrong password, so response time does not reveal that a limit was
+ * hit. Why an attempt was refused goes only to the log, without the e-mail or the address.
  */
 export async function authorizeSignIn(
   db: PrismaClient,
@@ -48,12 +49,12 @@ export async function authorizeSignIn(
   const ipKey = `ip:${ip}`;
   const account = accountKey(credentials);
   const reason = await refusal(db, ipKey, account, now);
+  // Runs before looking at `reason` on purpose: see the note on timing above.
+  const user = await verifyCredentials(db, credentials);
   if (reason) {
     logger.warn({ reason }, "Sign-in attempt refused by the attempt limit");
     return { status: "throttled" };
   }
-
-  const user = await verifyCredentials(db, credentials);
   if (!user) return { status: "invalid" };
 
   await clearAttempts(db, account ? [ipKey, account] : [ipKey]);

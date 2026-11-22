@@ -11,7 +11,8 @@ const MINUTE = 60 * 1000;
 
 // Per account: guards the owner's password against guessing from many addresses.
 export const ACCOUNT_POLICY: ThrottlePolicy = { limit: 5, windowMs: 15 * MINUTE, lockMs: 15 * MINUTE };
-// Per address: bounds the work (bcrypt) and the rows a single client can cause.
+// Per address: bounds the guesses and the rows a single client can cause. It does not bound the
+// work: a locked attempt still pays for the password comparison (see authorize-sign-in.ts).
 export const IP_POLICY: ThrottlePolicy = { limit: 20, windowMs: 15 * MINUTE, lockMs: 60 * MINUTE };
 
 // Rows idle for longer than this are deleted after a successful sign-in.
