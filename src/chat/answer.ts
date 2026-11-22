@@ -65,9 +65,9 @@ export const SIGNED_OUT_MESSAGE = "Sua sessão expirou. Entre de novo para usar 
  * model then reads and writes only that user's data. An account that is not allowed to use the
  * chat never reaches the model.
  */
-export async function answerUser(user: { email: string } | null, deps: AnswerDeps, input: unknown): Promise<ChatAnswer> {
+export async function answerUser(user: { chatEnabled: boolean } | null, deps: AnswerDeps, input: unknown): Promise<ChatAnswer> {
   if (!user) return { ok: false, message: SIGNED_OUT_MESSAGE };
-  const access = chatAccess(deps.config, user.email);
+  const access = chatAccess(deps.config, user.chatEnabled);
   if (access !== "allowed") return { ok: false, message: accessMessage(access) };
   return answerChat(deps, input);
 }
@@ -92,9 +92,9 @@ async function applyProposal(deps: AnswerDeps, tool: string, args: Record<string
  * server for this user, for exactly this tool and these arguments, a few minutes ago at most.
  * Confirming the same token again writes nothing more (its id is the write's idempotency key).
  */
-export async function confirmProposal(user: { email: string } | null, deps: AnswerDeps, token: unknown): Promise<Confirmation> {
+export async function confirmProposal(user: { chatEnabled: boolean } | null, deps: AnswerDeps, token: unknown): Promise<Confirmation> {
   if (!user) return { ok: false, message: SIGNED_OUT_MESSAGE };
-  const access = chatAccess(deps.config, user.email);
+  const access = chatAccess(deps.config, user.chatEnabled);
   if (access !== "allowed") return { ok: false, message: accessMessage(access) };
   if (!deps.config.enabled || !deps.config.allowWrites) return { ok: false, message: WRITES_OFF_MESSAGE };
 

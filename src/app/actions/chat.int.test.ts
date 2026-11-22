@@ -44,12 +44,14 @@ import { SIGNED_OUT_MESSAGE } from "@/chat/answer";
 import { CHAT_NOT_ALLOWED_MESSAGE, CHAT_UNAVAILABLE_MESSAGE } from "@/chat/config";
 import { prisma } from "@/lib/prisma";
 import { parseEnv } from "@/server/env";
+import { setChatEnabled } from "@/server/auth/chat-access";
+import { signUp } from "@/server/auth/sign-up";
 import { createTestUser, resetDatabase } from "@/server/testing/db";
 import { confirmChatProposal, sendChatMessage } from "./chat";
 
 const BASE_ENV = { DATABASE_URL: "postgresql://unused", AUTH_SECRET: "a-test-secret-with-enough-length", LOG_LEVEL: "silent" };
 const withChat = (extra: Record<string, string> = {}): Env =>
-  parseEnv({ ...BASE_ENV, ANTHROPIC_API_KEY: "sk-ant-test", CHAT_ALLOWED_EMAILS: "ana@example.com,bia@example.com", ...extra });
+  parseEnv({ ...BASE_ENV, ANTHROPIC_API_KEY: "sk-ant-test", ...extra });
 
 const ASK = JSON.stringify([{ role: "user", text: "Mercado existe?" }]);
 const sessionOf = (id: unknown) => ({ user: { id }, expires: "2099-01-01T00:00:00.000Z" });
@@ -66,6 +68,9 @@ beforeEach(async () => {
   await resetDatabase(prisma);
   await createTestUser(prisma, "ana");
   await createTestUser(prisma, "bia");
+  // What `npm run chat:enable` does for these two accounts.
+  await setChatEnabled(prisma, "ana@example.com", true);
+  await setChatEnabled(prisma, "bia@example.com", true);
   mocks.env.current = withChat();
   mocks.auth.mockResolvedValue(sessionOf("ana"));
 });
@@ -125,8 +130,9 @@ describe("sendChatMessage", () => {
 
   it("refuses an account that is not on the allowed list, and everyone when the chat has no key", async () => {
     const model = script(answering());
-    mocks.env.current = withChat({ CHAT_ALLOWED_EMAILS: "bia@example.com" });
+    await setChatEnabled(prisma, "ana@example.com", false);
     expect(await sendChatMessage(ASK)).toEqual({ ok: false, message: CHAT_NOT_ALLOWED_MESSAGE });
+    await setChatEnabled(prisma, "ana@example.com", true);
 
     mocks.env.current = parseEnv(BASE_ENV);
     expect(await sendChatMessage(ASK)).toEqual({ ok: false, message: CHAT_UNAVAILABLE_MESSAGE });
@@ -152,6 +158,29 @@ describe("sendChatMessage", () => {
 
     expect(await sendChatMessage(forged)).toMatchObject({ ok: false });
     expect(model.requests).toHaveLength(0);
+  });
+});
+
+describe("who may use the chat", () => {
+  it("cannot be decided by the account: a visitor who signs up with any e-mail gets no chat", async () => {
+    const model = script(answering());
+    await signUp(prisma, { name: "Visitante", email: "dono-de-verdade@example.com", password: "correct-horse-battery" }, "1.1.1.1", new Date());
+    const visitor = await prisma.user.findUniqueOrThrow({ where: { email: "dono-de-verdade@example.com" } });
+    mocks.auth.mockResolvedValue(sessionOf(visitor.id));
+
+    expect(await sendChatMessage(ASK)).toEqual({ ok: false, message: CHAT_NOT_ALLOWED_MESSAGE });
+    expect(model.requests).toHaveLength(0);
+    expect(await prisma.chatUsage.count()).toBe(0);
+  });
+
+  it("stops at once for an account the operator disables", async () => {
+    const model = script(answering());
+    expect(await sendChatMessage(ASK)).toMatchObject({ ok: true });
+
+    await setChatEnabled(prisma, "ana@example.com", false);
+
+    expect(await sendChatMessage(ASK)).toEqual({ ok: false, message: CHAT_NOT_ALLOWED_MESSAGE });
+    expect(model.requests).toHaveLength(1);
   });
 });
 
@@ -224,7 +253,7 @@ describe("the chat page", () => {
   });
 
   it("tells an account that is not allowed, and everyone when there is no key, without showing the chat", async () => {
-    mocks.env.current = withChat({ CHAT_ALLOWED_EMAILS: "bia@example.com" });
+    await setChatEnabled(prisma, "ana@example.com", false);
     const notAllowed = await render();
     expect(notAllowed).toContain(CHAT_NOT_ALLOWED_MESSAGE);
     expect(notAllowed).not.toContain('aria-label="Mensagem"');

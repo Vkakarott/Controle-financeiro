@@ -12,14 +12,14 @@ import { USAGE_MESSAGES, tokensToday } from "./usage";
 
 const root = createTestPrisma();
 const prisma = testUserDb(root);
-const ALLOWED = { email: "dono@example.com" };
+const ALLOWED = { chatEnabled: true };
+const NOT_ENABLED = { chatEnabled: false };
 const NOW = new Date("2026-11-20T15:00:00.000Z");
 const ENABLED: EnabledChatConfig = {
   enabled: true,
   apiKey: "sk-ant-test-key",
   model: "claude-opus-5-5",
   allowWrites: false,
-  allowedEmails: [ALLOWED.email],
   limits: { messagesPerHour: 3, tokensPerDay: 1000 },
   maxOutputTokens: 2000,
 };
@@ -218,14 +218,14 @@ describe("answerUser", () => {
     expect(model.requests).toHaveLength(0);
   });
 
-  it("refuses an account that is not on the allowed list, without calling the model", async () => {
+  it("refuses an account the operator has not enabled, without calling the model or counting usage", async () => {
     const model = scriptedModel(reply("end_turn", text("oi")));
-    expect(await answerUser({ email: "outra@example.com" }, depsWith(model), ASK)).toEqual({ ok: false, message: CHAT_NOT_ALLOWED_MESSAGE });
-    expect(await answerUser(ALLOWED, depsWith(model, { ...ENABLED, allowedEmails: [] }), ASK)).toEqual({ ok: false, message: CHAT_NOT_ALLOWED_MESSAGE });
+    expect(await answerUser(NOT_ENABLED, depsWith(model), ASK)).toEqual({ ok: false, message: CHAT_NOT_ALLOWED_MESSAGE });
+    expect(await prisma.chatUsage.count()).toBe(0);
     expect(model.requests).toHaveLength(0);
   });
 
-  it("answers an allowed account", async () => {
+  it("answers an enabled account", async () => {
     expect(await answerUser(ALLOWED, depsWith(scriptedModel(reply("end_turn", text("oi")))), ASK)).toEqual({ ok: true, reply: "oi", signature: expect.any(String), proposals: [] });
   });
 });
@@ -319,7 +319,7 @@ describe("confirmProposal", () => {
 
     expect(await confirmProposal(ALLOWED, depsWith(model, ENABLED), token)).toEqual({ ok: false, message: WRITES_OFF_MESSAGE });
     expect(await confirmProposal(ALLOWED, depsWith(model, { enabled: false }), token)).toEqual({ ok: false, message: CHAT_UNAVAILABLE_MESSAGE });
-    expect(await confirmProposal({ email: "outra@example.com" }, depsWith(model, WRITING), token)).toEqual({ ok: false, message: CHAT_NOT_ALLOWED_MESSAGE });
+    expect(await confirmProposal(NOT_ENABLED, depsWith(model, WRITING), token)).toEqual({ ok: false, message: CHAT_NOT_ALLOWED_MESSAGE });
     expect(await confirmProposal(null, depsWith(model, WRITING), token)).toEqual({ ok: false, message: SIGNED_OUT_MESSAGE });
     expect(await prisma.category.count()).toBe(0);
   });

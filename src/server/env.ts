@@ -14,12 +14,9 @@ const envSchema = z.object({
   // Proxies in front of the app whose x-forwarded-for entries can be trusted. 0 trusts none.
   TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
   // Integrated chat. Without the key the chat page explains that it is unavailable.
-  // Anyone can sign up, and every chat message is paid with this key, so the chat only works for
-  // the accounts whose e-mail is listed in CHAT_ALLOWED_EMAILS (comma-separated).
+  // The key alone enables the chat for nobody: each account is enabled by the operator
+  // (npm run chat:enable -- <e-mail>).
   ANTHROPIC_API_KEY: z.preprocess(blankAsUnset, z.string().trim().optional()),
-  CHAT_ALLOWED_EMAILS: z
-    .preprocess(blankAsUnset, z.string().default(""))
-    .transform((list) => list.split(",").map((email) => email.trim().toLowerCase()).filter((email) => email !== "")),
   // Spending limits per account. Every message is a paid API call, so the defaults are low.
   CHAT_MESSAGES_PER_HOUR: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(1000).default(20)),
   CHAT_TOKENS_PER_DAY: z.preprocess(blankAsUnset, z.coerce.number().int().min(1000).max(100_000_000).default(150_000)),

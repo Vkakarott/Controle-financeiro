@@ -12,7 +12,7 @@ export const maxDuration = 120;
 export default async function ChatPage() {
   const { user } = await requireUser();
   const config = chatConfig(getEnv());
-  const access = chatAccess(config, user.email);
+  const access = chatAccess(config, user.chatEnabled);
   const allowWrites = config.enabled && config.allowWrites;
   return <Section title="Chat">{access === "allowed" ? <ChatPanel allowWrites={allowWrites} /> : <Notice>{accessMessage(access)}</Notice>}</Section>;
 }

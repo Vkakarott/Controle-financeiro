@@ -11,7 +11,10 @@
     "test:watch": "vitest",
     "seed:owner": "tsx scripts/seed-owner.ts",
     "postinstall": "prisma generate",
-    "token": "tsx scripts/token.ts"
+    "token": "tsx scripts/token.ts",
+    "chat:enable": "tsx scripts/chat-access.ts enable",
+    "chat:disable": "tsx scripts/chat-access.ts disable",
+    "chat:list": "tsx scripts/chat-access.ts list"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.12.0",
