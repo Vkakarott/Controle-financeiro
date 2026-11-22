@@ -1,7 +1,8 @@
 import bcrypt from "bcryptjs";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestPrisma, resetDatabase } from "@/server/testing/db";
-import { authorizeSignIn } from "./authorize-sign-in";
+import { logger } from "@/server/logger";
+import { authorizeSignIn, clientVisibleUser } from "./authorize-sign-in";
 import { ACCOUNT_POLICY, IP_POLICY } from "./login-throttle";
 
 const prisma = createTestPrisma();
@@ -20,6 +21,10 @@ beforeEach(async () => {
   await prisma.user.create({
     data: { name: "Owner", email: GOOD.email, password: await bcrypt.hash(GOOD.password, 4) },
   });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 afterAll(async () => {
@@ -64,5 +69,35 @@ describe("authorizeSignIn", () => {
     await authorizeSignIn(prisma, GOOD, "1.1.1.1", NOW);
     await fail(ACCOUNT_POLICY.limit - 1, BAD, "1.1.1.1");
     expect(await authorizeSignIn(prisma, GOOD, "1.1.1.1", NOW)).toMatchObject({ status: "ok" });
+  });
+
+  it("answers a locked account, a locked address and a wrong password identically", async () => {
+    const wrongPassword = clientVisibleUser(await authorizeSignIn(prisma, BAD, "1.1.1.1", NOW));
+
+    await fail(ACCOUNT_POLICY.limit, BAD, "2.2.2.2");
+    const lockedAccount = await authorizeSignIn(prisma, GOOD, "3.3.3.3", NOW);
+    await fail(IP_POLICY.limit, { email: "not-an-email" }, "6.6.6.6");
+    const lockedAddress = await authorizeSignIn(prisma, { email: "x@example.com", password: "p" }, "6.6.6.6", NOW);
+
+    expect(lockedAccount.status).toBe("throttled");
+    expect(lockedAddress.status).toBe("throttled");
+    expect(wrongPassword).toBeNull();
+    expect(clientVisibleUser(lockedAccount)).toBe(wrongPassword);
+    expect(clientVisibleUser(lockedAddress)).toBe(wrongPassword);
+  });
+
+  it("logs why an attempt was refused, without the e-mail or the address", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+
+    await fail(ACCOUNT_POLICY.limit + 1, BAD, "2.2.2.2");
+    await fail(IP_POLICY.limit + 1, { email: "not-an-email" }, "6.6.6.6");
+
+    // Wrong passwords before the limit log a plain message; only refusals carry fields.
+    const refusals = warn.mock.calls.map(([fields]) => fields).filter((fields) => typeof fields === "object");
+    expect(refusals).toEqual([{ reason: "account_limit" }, { reason: "ip_limit" }]);
+    const logged = JSON.stringify(warn.mock.calls);
+    expect(logged).not.toContain(BAD.email);
+    expect(logged).not.toContain("2.2.2.2");
+    expect(logged).not.toContain("6.6.6.6");
   });
 });
