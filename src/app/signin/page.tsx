@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { signIn } from "next-auth/react";
@@ -69,6 +70,9 @@ export default function SignInPage() {
             Entrar
           </button>
         </form>
+        <Link href="/signup" className="text-sm underline">
+          Criar conta
+        </Link>
       </div>
     </main>
   );
