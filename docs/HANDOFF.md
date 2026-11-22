@@ -6,8 +6,8 @@ Branch local: `feat/redesign-phase-0` (nada foi enviado a remoto).
 ## Estado atual (22/11/2026)
 
 - **Trabalho parado por decisão do dono.** Concluídos: fase 0, domínio (1.1 a 1.9), banco e serviços (1.10 a 1.16), painel (1.17 a 1.22), MCP com token pessoal, limite de tentativas do login, painel no celular (cartões), as correções de quatro revisões e, em 22/11, os dois achados médios da revisão do Codex sobre o limite do login.
-- Último commit de código: `a753afd`; último commit de documentação: este arquivo. Tudo é local; nada foi enviado a remoto.
-- 452 testes passando (Vitest, unitários e de integração), lint sem erros (1 aviso antigo em `src/components/ui/chart.tsx`), `tsc` e `npm run build` limpos.
+- Último commit de código: `7ab32f6`; último commit de documentação: este arquivo. Tudo é local; nada foi enviado a remoto.
+- 454 testes passando (Vitest, unitários e de integração), lint sem erros (1 aviso antigo em `src/components/ui/chart.tsx`), `tsc` e `npm run build` limpos.
 - Não feito, por depender do dono: OAuth do MCP, publicação, reset do Neon e `migrate deploy` no Neon (falta a URL no ambiente do projeto). As 4 migrações pendentes foram aplicadas no `finance` local em 22/11. Não começado: chat integrado.
 
 ## O que foi feito
@@ -97,13 +97,17 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 - Tabela `LoginThrottle` (migração `login_throttle`), uma linha por chave: `account:<e-mail normalizado>` ou `ip:<endereço>`. Fica no Postgres, então vale para todas as instâncias.
 - Cada tentativa é contada **antes** de conferir a senha, num único `INSERT … ON CONFLICT DO UPDATE` atômico: requisições em paralelo, em qualquer instância, não passam do limite (teste com 10 em paralelo).
 - Conta: 5 tentativas em 15 min, depois 15 min bloqueada. Endereço: 20 em 15 min, depois 1 h. Bloqueio não é estendido por novas tentativas; ao expirar, a contagem recomeça.
-- Tentativa bloqueada não roda o bcrypt. Login certo zera os dois contadores e apaga linhas paradas há mais de um dia.
+- Login certo zera os dois contadores e apaga linhas paradas há mais de um dia.
 - Resposta do bloqueio e origem do IP foram alteradas em 22/11; ver o bloco seguinte.
 
 **Correções da revisão do Codex sobre o limite do login (22/11)**
-- `08e189b` — bloqueio indistinguível de senha errada: o `authorize` devolve `null` nos dois casos (`clientVisibleUser`), então o cliente recebe sempre `error=CredentialsSignin&code=credentials` e a tela mostra só "E-mail ou senha incorretos.". A classe `TooManyAttempts`, o código `too_many_attempts` e `src/lib/sign-in-codes.ts` foram removidos. O motivo vai só para o log (`reason: "ip_limit"` ou `"account_limit"`), sem e-mail nem endereço.
+- `08e189b` — bloqueio indistinguível de senha errada: o `authorize` devolve `null` nos dois casos (`clientVisibleUser`), então o cliente recebe sempre `error=CredentialsSignin&code=credentials` e a tela mostra só "E-mail ou senha incorretos.". A classe `TooManyAttempts`, o código `too_many_attempts` e `src/lib/sign-in-codes.ts` foram removidos.
 - `a753afd` — `TRUSTED_PROXY_HOPS` (validada em `src/server/env.ts`, inteiro de 0 a 10, padrão 0) diz quantos proxies na frente do app escrevem o `x-forwarded-for`. Com 0 o cabeçalho é ignorado e todos os clientes usam a chave `ip:unknown`. Com N, vale a N-ésima entrada contando da direita, e só se for um IP válido (`node:net`); senão, `unknown`. O `x-real-ip` deixou de ser lido.
-- Verificado ponta a ponta com `next start` contra o `finance_test`, sem `TRUSTED_PROXY_HOPS`: 5 senhas erradas com `x-forwarded-for` forjado e diferente a cada vez criaram só as chaves `ip:unknown` e `account:…`; a 6ª tentativa foi recusada (log `account_limit`) e o corpo da resposta foi idêntico, byte a byte, ao da senha errada.
+- Verificado ponta a ponta com `next start` contra o `finance_test`, sem `TRUSTED_PROXY_HOPS` (antes da rodada 2): 5 senhas erradas com `x-forwarded-for` forjado e diferente a cada vez criaram só as chaves `ip:unknown` e `account:…`; a 6ª tentativa foi recusada e o corpo da resposta foi idêntico, byte a byte, ao da senha errada.
+
+**Rodada 2 da revisão do Codex sobre o limite do login (22/11)**
+- `4589eec` — custo igual: a tentativa bloqueada (por conta ou por endereço) agora faz a mesma consulta do usuário e o mesmo `bcrypt.compare` de uma senha errada, e descarta o resultado; continua recusada. Teste com spy no `bcrypt.compare`.
+- `7ab32f6` — log único: toda recusa (senha errada, entrada malformada, limite por conta ou por endereço) grava só `Sign-in refused`, sem campos. O `verifyCredentials` não registra mais nada. Não há contador de bloqueios.
 
 **Painel no celular (`d783e4b`)**
 - Abaixo de `md` (768 px), as tabelas de despesas e entradas da fatura viram um cartão por lançamento, com o nome da coluna acima de cada valor (`data-label`). É a mesma marcação da tabela, só com CSS: o menu "Ações" existe uma vez por linha.
@@ -195,7 +199,10 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 | IPv6 conta por endereço inteiro, não por prefixo /64 | Quem tem um bloco IPv6 troca de endereço e escapa do limite por endereço; o limite por conta continua valendo |
 | Horários do limite vêm do relógio da instância (`new Date()`), não do `now()` do banco, para os testes controlarem o tempo | Diferença de relógio entre instâncias muda o bloqueio em segundos; irrelevante |
 | Bloqueio sem mensagem própria: o dono bloqueado vê "E-mail ou senha incorretos." mesmo com a senha certa | Ele não sabe que precisa esperar (15 min pela conta, 1 h pelo endereço); o motivo aparece só no log. Uma mensagem única que cite a espera nos dois casos resolveria sem voltar a distinguir |
-| Tentativa bloqueada continua sem rodar o bcrypt, então responde mais rápido que senha errada | O tempo de resposta ainda revela o bloqueio, mas não se a conta existe (o limite vale para qualquer e-mail bem formado). Igualar o tempo custaria um bcrypt por tentativa bloqueada |
+| Tentativa bloqueada paga o mesmo bcrypt de uma senha errada (pedido da revisão), então o limite por endereço deixou de limitar o trabalho do servidor | Um cliente bloqueado ainda custa um bcrypt (custo 12) por requisição; conter isso passa a depender de limite de requisições na borda (proxy/Vercel) |
+| Endereço bloqueado não conta a tentativa na conta, então esse caminho faz uma gravação a menos no banco | Diferença de uma consulta rápida, e só sobre o próprio endereço de quem chama. Igualar exigiria contar na conta, o que deixaria um cliente bloqueado travar o dono |
+| Log único `Sign-in refused`, sem motivo e sem contador | Pelo log não dá para saber se houve bloqueio ou só senha errada; para investigar, consultar a tabela `LoginThrottle` |
+| Entrada malformada passou a ser registrada como recusa (antes não gerava log) | Um pouco mais de volume de log sob ataque |
 | Linhas antigas do `LoginThrottle` são apagadas só depois de um login certo | Ataque com muitos e-mails cria linhas até o próximo login do dono; o limite por endereço reduz isso |
 | Mensagem genérica de erro do MCP: "Não foi possível concluir agora. Antes de repetir uma alteração, confira se ela já foi registrada (repetir com o mesmo operationId é seguro)." | Nenhum |
 | Revisão caiu do Codex (sem tokens até 17/11 01:59) para o Antigravity, em modo plano e sandbox | A lista (a)(b)(c) veio depois de uma revisão do Codex trazida pelo dono |
@@ -206,7 +213,7 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 - **Migrações no Neon:** o dono autorizou o `prisma migrate deploy`, mas o projeto não tem a URL do Neon (o `.env` só aponta para `localhost`). Falta colocar `DIRECT_URL` no ambiente. Antes de aplicar, decidir sobre o `DROP INDEX` da `category_name_ci` e conferir se há categorias que diferem só por maiúsculas ou mais de um `User`, que fariam a migração falhar. No `finance` local as 4 migrações foram aplicadas em 22/11 (backup em `~/Documents/backups/finance_pre-migrate_20261122-180149.dump`).
 - **`optionalMoney` (achado baixo do Antigravity):** `src/server/forms/fields.ts:31` troca `amount_too_large` por `invalid_amount` nos campos de valor pago e recebido do painel, e falta o teste. O MCP não é afetado. Correção de uma linha, igual à de `money`.
 - **Sem testes de componentes React:** a lógica está em funções puras testadas; a interface foi conferida manualmente no navegador.
-- **Revisão:** `08e189b` e `a753afd` ainda não revisados.
+- **Revisão:** `4589eec` e `7ab32f6` (rodada 2) ainda não revisados.
 - **OAuth do MCP (bloqueado no dono):** confirmar a política de OAuth do conector do ChatGPT antes de implementar. Também é preciso decidir onde o app fica publicado (domínio HTTPS), porque o OAuth depende da URL pública.
 - **Publicação:** o endpoint MCP só deve ficar exposto com HTTPS. **Definir `TRUSTED_PROXY_HOPS=1` na Vercel** (ou atrás de um único proxy reverso); sem isso todos os clientes dividem um só limite por endereço. Nunca definir com o app acessível direto, sem proxy.
 
