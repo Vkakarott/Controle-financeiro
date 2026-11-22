@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@/generated/prisma/client";
+import { forUser, type UserDb } from "@/server/db/user-db";
 
 const MIGRATIONS_TABLE = "_prisma_migrations";
 
@@ -26,4 +27,22 @@ export async function resetDatabase(prisma: PrismaClient): Promise<void> {
 
   const names = tables.map(({ tablename }) => `"${tablename}"`).join(", ");
   await prisma.$executeRawUnsafe(`TRUNCATE TABLE ${names} RESTART IDENTITY CASCADE`);
+}
+
+// The user most integration tests act as. Tests about isolation create a second one.
+export const TEST_USER_ID = "test-user";
+
+export async function createTestUser(prisma: PrismaClient, id: string): Promise<void> {
+  await prisma.user.create({ data: { id, name: id, email: `${id}@example.com`, password: "not-a-real-hash" } });
+}
+
+/** Empties the database and leaves only the default test user in it. */
+export async function resetWithUser(prisma: PrismaClient): Promise<void> {
+  await resetDatabase(prisma);
+  await createTestUser(prisma, TEST_USER_ID);
+}
+
+/** The database as the default test user sees it. */
+export function testUserDb(prisma: PrismaClient, userId: string = TEST_USER_ID): UserDb {
+  return forUser(prisma, userId);
 }

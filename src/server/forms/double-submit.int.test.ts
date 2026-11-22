@@ -1,20 +1,21 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createExpense } from "@/server/services/expenses";
-import { createTestPrisma, resetDatabase } from "@/server/testing/db";
+import { createTestPrisma, resetWithUser, testUserDb } from "@/server/testing/db";
 import { parseExpenseCreate } from "./entries";
 import { perform } from "./perform";
 import { formOf } from "./test-form";
 
 vi.mock("@/server/logger", () => ({ logger: { error: vi.fn() } }));
 
-const prisma = createTestPrisma();
+const root = createTestPrisma();
+const prisma = testUserDb(root);
 
 beforeEach(async () => {
-  await resetDatabase(prisma);
+  await resetWithUser(root);
 });
 
 afterAll(async () => {
-  await prisma.$disconnect();
+  await root.$disconnect();
 });
 
 const submit = (form: FormData) =>

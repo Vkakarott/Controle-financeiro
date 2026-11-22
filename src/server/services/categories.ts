@@ -1,6 +1,6 @@
 import { fail, ok, type Result } from "@/domain/result";
 import { validateCategoryName } from "@/domain/schedule-validation";
-import type { PrismaClient } from "@/generated/prisma/client";
+import type { UserDb } from "@/server/db/user-db";
 import { runCommand, type CommandBody, type CommandReceipt, type Tx } from "@/server/commands/run-command";
 
 type Receipt<T> = Promise<Result<CommandReceipt<T>>>;
@@ -41,7 +41,7 @@ export function createCategoryCommand(input: { name: string }): CommandBody<{ id
   };
 }
 
-export function createCategory(db: PrismaClient, key: string, input: { name: string }): Receipt<{ id: string; restored: boolean }> {
+export function createCategory(db: UserDb, key: string, input: { name: string }): Receipt<{ id: string; restored: boolean }> {
   return runCommand(db, { key, command: "createCategory", params: input }, createCategoryCommand(input));
 }
 
@@ -64,7 +64,7 @@ export function renameCategoryCommand(id: string, input: { name: string }): Comm
   };
 }
 
-export function renameCategory(db: PrismaClient, key: string, id: string, input: { name: string }): Receipt<{ id: string }> {
+export function renameCategory(db: UserDb, key: string, id: string, input: { name: string }): Receipt<{ id: string }> {
   return runCommand(db, { key, command: "renameCategory", params: { id, input } }, renameCategoryCommand(id, input));
 }
 
@@ -79,7 +79,7 @@ export function deleteCategoryCommand(id: string): CommandBody<{ id: string }> {
   };
 }
 
-export function deleteCategory(db: PrismaClient, key: string, id: string): Receipt<{ id: string }> {
+export function deleteCategory(db: UserDb, key: string, id: string): Receipt<{ id: string }> {
   return runCommand(db, { key, command: "deleteCategory", params: { id } }, deleteCategoryCommand(id));
 }
 
@@ -90,7 +90,7 @@ export interface CategoryItem {
 }
 
 // Deleted categories are listed too: entries that point to them still need the name.
-export async function listCategories(db: PrismaClient): Promise<CategoryItem[]> {
+export async function listCategories(db: UserDb): Promise<CategoryItem[]> {
   const rows = await db.category.findMany({ orderBy: { name: "asc" } });
   return rows.map((row) => ({ id: row.id, name: row.name, deleted: row.deletedAt !== null }));
 }

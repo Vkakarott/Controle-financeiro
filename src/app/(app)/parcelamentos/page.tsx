@@ -1,10 +1,10 @@
 import { createPlanAction, deletePlanAction, updatePlanAction } from "@/app/actions/registry";
+import { requireUser } from "@/app/current-user";
 import { ActionForm } from "@/components/forms/action-form";
 import { Disclosure } from "@/components/panel/disclosure";
 import { Empty, Section } from "@/components/panel/section";
 import { PlanFields } from "@/components/registry/plan-fields";
 import { formatMoney, invoiceName } from "@/lib/format";
-import { prisma } from "@/lib/prisma";
 import { today } from "@/server/clock";
 import { loadPanel } from "@/server/panel";
 import { listCategories, type CategoryItem } from "@/server/services/categories";
@@ -42,7 +42,8 @@ function PlanRow({ plan, categories, invoices }: { plan: PlanItem; categories: C
 }
 
 export default async function PlansPage() {
-  const [{ dashboard }, plans, categories] = await Promise.all([loadPanel(prisma, today()), listInstallmentPlans(prisma), listCategories(prisma)]);
+  const { db } = await requireUser();
+  const [{ dashboard }, plans, categories] = await Promise.all([loadPanel(db, today()), listInstallmentPlans(db), listCategories(db)]);
   const invoices = dashboard.invoiceOptions;
   const create = (
     <Disclosure label="+ Novo parcelamento" align="right">

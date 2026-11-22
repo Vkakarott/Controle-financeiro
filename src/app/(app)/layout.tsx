@@ -1,10 +1,8 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
-import { auth, signOut } from "@/auth";
+import { requireUser } from "@/app/current-user";
+import { signOut } from "@/auth";
 import { ModeToggle } from "@/components/ToggleTheme";
-import { prisma } from "@/lib/prisma";
-import { isOwnerSession } from "@/server/auth/owner-session";
 
 const NAV = [
   { href: "/", label: "Painel" },
@@ -22,7 +20,7 @@ async function signOutAction(): Promise<void> {
 }
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
-  if (!(await isOwnerSession(prisma, await auth()))) redirect("/signin");
+  const { user } = await requireUser();
 
   return (
     <div className="mx-auto flex min-h-screen max-w-6xl flex-col gap-4 px-4 py-4 text-zinc-900 dark:text-zinc-100">
@@ -36,6 +34,9 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           ))}
         </nav>
         <div className="ml-auto flex items-center gap-2">
+          <span className="max-w-[12rem] truncate text-sm text-zinc-500" title={user.email}>
+            {user.name}
+          </span>
           <div className="w-12">
             <ModeToggle />
           </div>

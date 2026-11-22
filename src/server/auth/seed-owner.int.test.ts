@@ -23,10 +23,14 @@ describe("seedOwner", () => {
     expect(await bcrypt.compare(owner.password, user.password)).toBe(true);
   });
 
-  it("does not create a second owner when run again", async () => {
+  it("leaves an e-mail that already has an account alone, and creates another account for a new e-mail", async () => {
     await seedOwner(prisma, owner);
-    expect(await seedOwner(prisma, { ...owner, email: "another@example.com" })).toEqual({ created: false });
+    expect(await seedOwner(prisma, { ...owner, email: " OWNER@example.com", password: "another-long-password" })).toEqual({ created: false });
     expect(await prisma.user.count()).toBe(1);
+    expect(await bcrypt.compare(owner.password, (await prisma.user.findFirstOrThrow()).password)).toBe(true);
+
+    expect(await seedOwner(prisma, { ...owner, email: "another@example.com" })).toEqual({ created: true });
+    expect(await prisma.user.count()).toBe(2);
   });
 
   it("rejects a short password and an invalid e-mail", async () => {

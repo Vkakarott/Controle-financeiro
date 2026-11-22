@@ -3,7 +3,7 @@ import { formatBRL } from "@/domain/money";
 import { matchByName, sameName, type NameMatch } from "@/domain/name-match";
 import { fail, type DomainError, type Result } from "@/domain/result";
 import type { Expense, Income, InstallmentPlan, RecurringTemplate } from "@/domain/types";
-import type { PrismaClient } from "@/generated/prisma/client";
+import type { UserDb } from "@/server/db/user-db";
 import type { Tx } from "@/server/commands/run-command";
 import { toDomainExpense, toDomainIncome, toDomainPlan, toDomainTemplate } from "@/server/mappers";
 
@@ -146,7 +146,7 @@ export interface SearchOptions {
 }
 
 // Every expense and income matching the name (same rules as the resolvers), for "what is X?".
-export async function searchEntries(db: PrismaClient, name: string, options: SearchOptions = {}): Promise<{ expenses: Expense[]; incomes: Income[] }> {
+export async function searchEntries(db: UserDb, name: string, options: SearchOptions = {}): Promise<{ expenses: Expense[]; incomes: Income[] }> {
   const kind = options.kind ?? "any";
   const [expenseRows, incomeRows] = await Promise.all([
     kind === "income" ? [] : db.expense.findMany({ where: { deletedAt: null, ...(options.pendingOnly && { status: "pending" as const }) }, orderBy: { dueDate: "asc" } }),

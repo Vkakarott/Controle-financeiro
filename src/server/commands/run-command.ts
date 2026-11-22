@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { Prisma, PrismaClient } from "@/generated/prisma/client";
+import type { Prisma } from "@/generated/prisma/client";
+import type { UserDb, UserTx } from "@/server/db/user-db";
 import { ok, type DomainError, type Result } from "@/domain/result";
 
-export type Tx = Prisma.TransactionClient;
+// A transaction of one user's database client: everything it reads and writes is that user's.
+export type Tx = UserTx;
 
 // What a command hands back: the ledger entry to record and the value the caller receives.
 // `result` is stored with the event so a repeated command can answer exactly as the first one did.
@@ -21,9 +23,14 @@ export interface CommandReceipt<T> {
   replayed: boolean;
 }
 
-// Every command takes this lock, so commands run one at a time. The app has a single owner, which
-// makes this cheap, and it turns "check balance, then write" into a safe sequence.
-export const COMMAND_LOCK_ID = 727_001;
+// Every command of a user takes that user's lock, so one user's commands run one at a time. That
+// turns "check balance, then write" into a safe sequence. Users do not wait for each other (two
+// users whose ids hash alike share a lock, which only costs them a wait).
+export const COMMAND_LOCK_NAMESPACE = 727_001;
+
+export async function lockUserCommands(tx: Tx): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${COMMAND_LOCK_NAMESPACE}::int, hashtext(${tx.$userId}))`;
+}
 
 class Rejected extends Error {
   constructor(readonly error: DomainError) {
@@ -59,7 +66,7 @@ export function describeRequest(command: string, params: unknown): StoredRequest
 }
 
 async function findReplay<T>(tx: Tx, request: StoredRequest & { key: string }): Promise<CommandReceipt<T> | null> {
-  const event = await tx.ledgerEvent.findUnique({ where: { idempotencyKey: request.key } });
+  const event = await tx.ledgerEvent.findUnique({ where: { userId_idempotencyKey: { userId: tx.$userId, idempotencyKey: request.key } } });
   if (!event) return null;
   const stored = event.payload as unknown as { result: T; request?: StoredRequest };
   if (stored.request?.command !== request.command || stored.request.paramsHash !== request.paramsHash) {
@@ -73,7 +80,7 @@ async function execute<T>(
   { key, command, params }: CommandRequest,
   fn: (tx: Tx) => Promise<Result<CommandOutcome<T>>>,
 ): Promise<CommandReceipt<T>> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${COMMAND_LOCK_ID})`;
+  await lockUserCommands(tx);
 
   const request = describeRequest(command, params);
   const replay = await findReplay<T>(tx, { key, ...request });
@@ -93,7 +100,7 @@ async function execute<T>(
 // Running the same request again changes nothing and returns the stored result; the same key with a
 // different command or parameters is refused with "idempotency_key_reused".
 export async function runCommand<T>(
-  db: PrismaClient,
+  db: UserDb,
   request: CommandRequest,
   fn: (tx: Tx) => Promise<Result<CommandOutcome<T>>>,
 ): Promise<Result<CommandReceipt<T>>> {
@@ -117,7 +124,7 @@ export interface MaintenanceOutcome<T> {
 // the work itself is idempotent. A ledger event is written only when something actually changed.
 // A failure (Result with ok: false) rolls everything back, exactly like a command.
 export async function runMaintenance<T>(
-  db: PrismaClient,
+  db: UserDb,
   fn: (tx: Tx) => Promise<Result<MaintenanceOutcome<T>>>,
 ): Promise<Result<T>> {
   try {
@@ -129,7 +136,7 @@ export async function runMaintenance<T>(
 }
 
 async function maintain<T>(tx: Tx, fn: (tx: Tx) => Promise<Result<MaintenanceOutcome<T>>>): Promise<T> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${COMMAND_LOCK_ID})`;
+  await lockUserCommands(tx);
   const outcome = await fn(tx);
   if (!outcome.ok) throw new Rejected(outcome.error);
 

@@ -1,9 +1,9 @@
 import Link from "next/link";
+import { requireUser } from "@/app/current-user";
 import { Notice } from "@/components/panel/notice";
 import { Empty, Section } from "@/components/panel/section";
 import { StatusBadge } from "@/components/panel/status-badge";
 import { formatMoney, formatPeriod, invoiceName } from "@/lib/format";
-import { prisma } from "@/lib/prisma";
 import { cn } from "@/lib/utils";
 import { today } from "@/server/clock";
 import { loadPanel } from "@/server/panel";
@@ -15,7 +15,8 @@ const num = "px-2 py-1.5 text-right tabular-nums";
 
 // Every invoice, open, closed or settled, newest first, with the same totals as the panel.
 export default async function InvoicesPage() {
-  const { dashboard, warning } = await loadPanel(prisma, today());
+  const { db } = await requireUser();
+  const { dashboard, warning } = await loadPanel(db, today());
   const { history } = dashboard;
 
   return (

@@ -13,7 +13,8 @@ import { projectInvoices, type ProjectionRow } from "@/domain/projection";
 import { reservedForExpense } from "@/domain/balance";
 import { compareByDueThenPriority, upcomingDues, type UpcomingItem } from "@/domain/upcoming";
 import type { Expense, Income, Invoice, Reservation } from "@/domain/types";
-import { Prisma, type PrismaClient } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
+import type { UserDb } from "@/server/db/user-db";
 import type { Tx } from "@/server/commands/run-command";
 import { toDomainInvoice, toDomainPlan, toDomainTemplate } from "@/server/mappers";
 import { balancesOf, loadMoneyState, type MoneyState } from "./ledger-state";
@@ -108,7 +109,7 @@ async function buildProjection(
 // ensureInvoices first so the current invoice and its recurring entries exist.
 // Every query runs in one REPEATABLE READ transaction, so a command that commits halfway through
 // cannot make the balances, the invoices and the projection disagree with each other.
-export async function getDashboard(db: PrismaClient, today: IsoDate, options: DashboardOptions = {}): Promise<Dashboard> {
+export async function getDashboard(db: UserDb, today: IsoDate, options: DashboardOptions = {}): Promise<Dashboard> {
   return db.$transaction((tx) => readDashboard(tx, today, options), {
     isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
   });

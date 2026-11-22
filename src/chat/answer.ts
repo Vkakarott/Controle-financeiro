@@ -1,6 +1,6 @@
 import type { McpDeps } from "@/mcp/deps";
 import { logger } from "@/server/logger";
-import { CHAT_UNAVAILABLE_MESSAGE, type ChatConfig } from "./config";
+import { CHAT_UNAVAILABLE_MESSAGE, accessMessage, chatAccess, type ChatConfig, type EnabledChatConfig } from "./config";
 import { runChatTurn, type ChatModel, type TurnResult } from "./conversation";
 import { STOP_MESSAGES, apiErrorMessage, errorSummary } from "./errors";
 import { parseHistory, type ChatTurn } from "./history";
@@ -12,10 +12,10 @@ export type ChatAnswer = { ok: true; reply: string } | { ok: false; message: str
 export interface AnswerDeps extends McpDeps {
   config: ChatConfig;
   /** Builds the model for an enabled chat; tests pass a scripted one. */
-  model: (config: Extract<ChatConfig, { enabled: true }>) => ChatModel;
+  model: (config: EnabledChatConfig) => ChatModel;
 }
 
-async function converse(deps: AnswerDeps, config: Extract<ChatConfig, { enabled: true }>, history: ChatTurn[]): Promise<TurnResult> {
+async function converse(deps: AnswerDeps, config: EnabledChatConfig, history: ChatTurn[]): Promise<TurnResult> {
   const toolbox = await openChatToolbox(deps, config.allowWrites);
   try {
     return await runChatTurn(deps.model(config), toolbox, chatSystemPrompt(deps.today(), config.allowWrites), history);
@@ -25,7 +25,7 @@ async function converse(deps: AnswerDeps, config: Extract<ChatConfig, { enabled:
 }
 
 /**
- * Answers the owner's last message. Every failure comes back as a sentence for the owner; the log
+ * Answers the user's last message. Every failure comes back as a sentence for the user; the log
  * gets the tools used and the kind of failure, never the conversation or the API key.
  */
 export async function answerChat(deps: AnswerDeps, input: unknown): Promise<ChatAnswer> {
@@ -45,8 +45,14 @@ export async function answerChat(deps: AnswerDeps, input: unknown): Promise<Chat
 
 export const SIGNED_OUT_MESSAGE = "Sua sessão expirou. Entre de novo para usar o chat.";
 
-/** The entry point for the server action: only the owner's session reaches the model. */
-export async function answerOwner(authenticated: boolean, deps: AnswerDeps, input: unknown): Promise<ChatAnswer> {
-  if (!authenticated) return { ok: false, message: SIGNED_OUT_MESSAGE };
+/**
+ * The entry point for the server action. `deps.db` must be the client confined to `user`: the
+ * model then reads and writes only that user's data. An account that is not allowed to use the
+ * chat never reaches the model.
+ */
+export async function answerUser(user: { email: string } | null, deps: AnswerDeps, input: unknown): Promise<ChatAnswer> {
+  if (!user) return { ok: false, message: SIGNED_OUT_MESSAGE };
+  const access = chatAccess(deps.config, user.email);
+  if (access !== "allowed") return { ok: false, message: accessMessage(access) };
   return answerChat(deps, input);
 }

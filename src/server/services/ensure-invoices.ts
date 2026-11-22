@@ -3,7 +3,7 @@ import { generateInstallmentDrafts, installmentKey } from "@/domain/installments
 import { generateRecurringDrafts } from "@/domain/recurrence";
 import { ok, type Result } from "@/domain/result";
 import type { EntryDraft } from "@/domain/draft";
-import type { PrismaClient } from "@/generated/prisma/client";
+import type { UserDb } from "@/server/db/user-db";
 import { runMaintenance, type Tx } from "@/server/commands/run-command";
 import { fromIso, toDomainInvoice, toDomainPlan, toDomainTemplate } from "@/server/mappers";
 import { findOrCreateInvoiceForDate } from "./invoices";
@@ -80,7 +80,7 @@ async function materialize(tx: Tx, invoiceId: string): Promise<number> {
 // Invoices already in the past are never backfilled with templates created later.
 // A failure (e.g. today too far after the last invoice) rolls back every invoice created on the way.
 // There is no "close" step: an invoice's status is derived from today's date and its payments.
-export async function ensureInvoices(db: PrismaClient, today: IsoDate): Promise<Result<EnsureInvoicesResult>> {
+export async function ensureInvoices(db: UserDb, today: IsoDate): Promise<Result<EnsureInvoicesResult>> {
   return runMaintenance(db, async (tx) => {
     const before = await invoiceIds(tx);
     const current = await findOrCreateInvoiceForDate(tx, today);

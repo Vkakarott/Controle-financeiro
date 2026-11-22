@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { createTestPrisma, resetDatabase } from "@/server/testing/db";
+import { createTestPrisma, resetWithUser, testUserDb } from "@/server/testing/db";
 import { getDashboard } from "./dashboard";
 import { ensureInvoices } from "./ensure-invoices";
 import { createExpense, payExpense } from "./expenses";
@@ -7,15 +7,16 @@ import { createIncome, receiveIncome } from "./incomes";
 import { reserveForExpense } from "./reservations";
 import { setOpeningBalance } from "./settings";
 
-const prisma = createTestPrisma();
+const root = createTestPrisma();
+const prisma = testUserDb(root);
 const TODAY = "2026-11-15";
 
 beforeEach(async () => {
-  await resetDatabase(prisma);
+  await resetWithUser(root);
 });
 
 afterAll(async () => {
-  await prisma.$disconnect();
+  await root.$disconnect();
 });
 
 async function expense(key: string, name: string, amountCents: number, dueDate: string, paidAt?: string): Promise<string> {
@@ -147,7 +148,8 @@ describe("getDashboard consistency", () => {
     await setOpeningBalance(prisma, "open", { balanceCents: 100_000, date: "2026-11-01" }, "2026-12-31");
     await ensureInvoices(prisma, TODAY);
     const before = await getDashboard(prisma, TODAY);
-    const writer = createTestPrisma();
+    const writerRoot = createTestPrisma();
+    const writer = testUserDb(writerRoot);
     let injected = false;
     // Once the invoices are read, another connection commits a new recurring template, which the
     // projection (read later) would otherwise pick up.
@@ -167,7 +169,7 @@ describe("getDashboard consistency", () => {
     }) as unknown as typeof prisma;
 
     const during = await getDashboard(racing, TODAY);
-    await writer.$disconnect();
+    await writerRoot.$disconnect();
 
     expect(injected).toBe(true);
     expect(await prisma.recurringTemplate.count()).toBe(1);

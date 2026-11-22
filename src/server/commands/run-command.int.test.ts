@@ -1,16 +1,17 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { fail, ok } from "@/domain/result";
-import { createTestPrisma, resetDatabase } from "@/server/testing/db";
+import { createTestPrisma, resetWithUser, testUserDb } from "@/server/testing/db";
 import { describeRequest, runCommand } from "./run-command";
 
-const prisma = createTestPrisma();
+const root = createTestPrisma();
+const prisma = testUserDb(root);
 
 beforeEach(async () => {
-  await resetDatabase(prisma);
+  await resetWithUser(root);
 });
 
 afterAll(async () => {
-  await prisma.$disconnect();
+  await root.$disconnect();
 });
 
 const req = (key: string, params: unknown = {}) => ({ key, command: "test", params });

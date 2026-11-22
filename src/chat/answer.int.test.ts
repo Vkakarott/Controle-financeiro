@@ -1,21 +1,23 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { logger } from "@/server/logger";
-import { createTestPrisma, resetDatabase } from "@/server/testing/db";
-import { SIGNED_OUT_MESSAGE, answerChat, answerOwner, type AnswerDeps } from "./answer";
-import { CHAT_UNAVAILABLE_MESSAGE, type ChatConfig } from "./config";
+import { createTestPrisma, resetWithUser, testUserDb } from "@/server/testing/db";
+import { SIGNED_OUT_MESSAGE, answerChat, answerUser, type AnswerDeps } from "./answer";
+import { CHAT_NOT_ALLOWED_MESSAGE, CHAT_UNAVAILABLE_MESSAGE, type ChatConfig, type EnabledChatConfig } from "./config";
 import type { ChatModel } from "./conversation";
 import { STOP_MESSAGES } from "./errors";
 import { reply, scriptedModel, text, toolUse } from "./testing";
 
-const prisma = createTestPrisma();
-const ENABLED: ChatConfig = { enabled: true, apiKey: "sk-ant-test-key", model: "claude-opus-5-5", allowWrites: false };
+const root = createTestPrisma();
+const prisma = testUserDb(root);
+const ALLOWED = { email: "dono@example.com" };
+const ENABLED: EnabledChatConfig = { enabled: true, apiKey: "sk-ant-test-key", model: "claude-opus-5-5", allowWrites: false, allowedEmails: [ALLOWED.email] };
 const ASK = [{ role: "user", text: "Mercado existe?" }];
 
 const depsWith = (model: ChatModel, config: ChatConfig = ENABLED): AnswerDeps => ({ db: prisma, today: () => "2026-11-20", config, model: () => model });
 
 beforeEach(async () => {
-  await resetDatabase(prisma);
+  await resetWithUser(root);
 });
 
 afterEach(() => {
@@ -23,7 +25,7 @@ afterEach(() => {
 });
 
 afterAll(async () => {
-  await prisma.$disconnect();
+  await root.$disconnect();
 });
 
 describe("answerChat", () => {
@@ -95,14 +97,21 @@ describe("answerChat", () => {
   });
 });
 
-describe("answerOwner", () => {
-  it("refuses a request without the owner's session before anything else runs", async () => {
+describe("answerUser", () => {
+  it("refuses a request without a signed-in user before anything else runs", async () => {
     const model = scriptedModel(reply("end_turn", text("oi")));
-    expect(await answerOwner(false, depsWith(model), ASK)).toEqual({ ok: false, message: SIGNED_OUT_MESSAGE });
+    expect(await answerUser(null, depsWith(model), ASK)).toEqual({ ok: false, message: SIGNED_OUT_MESSAGE });
     expect(model.requests).toHaveLength(0);
   });
 
-  it("answers the owner", async () => {
-    expect(await answerOwner(true, depsWith(scriptedModel(reply("end_turn", text("oi")))), ASK)).toEqual({ ok: true, reply: "oi" });
+  it("refuses an account that is not on the allowed list, without calling the model", async () => {
+    const model = scriptedModel(reply("end_turn", text("oi")));
+    expect(await answerUser({ email: "outra@example.com" }, depsWith(model), ASK)).toEqual({ ok: false, message: CHAT_NOT_ALLOWED_MESSAGE });
+    expect(await answerUser(ALLOWED, depsWith(model, { ...ENABLED, allowedEmails: [] }), ASK)).toEqual({ ok: false, message: CHAT_NOT_ALLOWED_MESSAGE });
+    expect(model.requests).toHaveLength(0);
+  });
+
+  it("answers an allowed account", async () => {
+    expect(await answerUser(ALLOWED, depsWith(scriptedModel(reply("end_turn", text("oi")))), ASK)).toEqual({ ok: true, reply: "oi" });
   });
 });

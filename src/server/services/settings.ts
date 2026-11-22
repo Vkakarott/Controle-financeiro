@@ -4,17 +4,15 @@ import { isValidInvoiceStartDay, MIN_INVOICE_START_DAY } from "@/domain/invoice-
 import { isStorableCents, type Cents } from "@/domain/money";
 import { fail, ok, type Result } from "@/domain/result";
 import { checkNotFuture } from "@/domain/validation";
-import type { PrismaClient } from "@/generated/prisma/client";
+import type { UserDb } from "@/server/db/user-db";
 import { runCommand, type CommandBody, type CommandReceipt, type Tx } from "@/server/commands/run-command";
 import { fromIso, toIso } from "@/server/mappers";
 import { loadMoneyState, openingRequired, type MoneyState, type Opening } from "./ledger-state";
 
-const SETTINGS_ID = "singleton";
-
 type Receipt<T> = Promise<Result<CommandReceipt<T>>>;
 
 export async function getInvoiceStartDay(tx: Tx): Promise<number> {
-  const settings = await tx.settings.findUnique({ where: { id: SETTINGS_ID } });
+  const settings = await tx.settings.findUnique({ where: { userId: tx.$userId } });
   return settings?.invoiceStartDay ?? MIN_INVOICE_START_DAY;
 }
 
@@ -22,12 +20,12 @@ export async function getInvoiceStartDay(tx: Tx): Promise<number> {
 export function setInvoiceStartDayCommand(day: number): CommandBody<{ day: number }> {
   return async (tx) => {
     if (!isValidInvoiceStartDay(day)) return fail("invalid_start_day", "O dia de início da fatura deve ser de 1 a 28.");
-    await tx.settings.upsert({ where: { id: SETTINGS_ID }, update: { invoiceStartDay: day }, create: { invoiceStartDay: day } });
+    await tx.settings.upsert({ where: { userId: tx.$userId }, update: { invoiceStartDay: day }, create: { invoiceStartDay: day } });
     return ok({ type: "settings.invoice_start_day_set", payload: { day }, result: { day } });
   };
 }
 
-export function setInvoiceStartDay(db: PrismaClient, key: string, day: number): Receipt<{ day: number }> {
+export function setInvoiceStartDay(db: UserDb, key: string, day: number): Receipt<{ day: number }> {
   return runCommand(db, { key, command: "setInvoiceStartDay", params: { day } }, setInvoiceStartDayCommand(day));
 }
 
@@ -38,22 +36,22 @@ function checkOpening(balanceCents: Cents, date: IsoDate, today: IsoDate): Resul
   return future ? fail(future.code, future.message) : ok(true);
 }
 
-// The real account balance on a given day, informed by the owner. It can only be set once;
+// The real account balance on a given day, informed by the user. It can only be set once;
 // later corrections go through adjustRealBalance so the history stays explainable.
 export function setOpeningBalanceCommand(input: { balanceCents: Cents; date: IsoDate }, today: IsoDate): CommandBody<{ balanceCents: Cents }> {
   return async (tx) => {
     const valid = checkOpening(input.balanceCents, input.date, today);
     if (!valid.ok) return valid;
-    const current = await tx.settings.findUnique({ where: { id: SETTINGS_ID } });
+    const current = await tx.settings.findUnique({ where: { userId: tx.$userId } });
     if (current?.openingBalanceCents != null) return fail("opening_balance_already_set", "O saldo inicial já foi informado. Use um ajuste de saldo.");
 
     const data = { openingBalanceCents: input.balanceCents, openingDate: fromIso(input.date) };
-    await tx.settings.upsert({ where: { id: SETTINGS_ID }, update: data, create: data });
+    await tx.settings.upsert({ where: { userId: tx.$userId }, update: data, create: data });
     return ok({ type: "settings.opening_balance_set", payload: input, result: { balanceCents: input.balanceCents } });
   };
 }
 
-export function setOpeningBalance(db: PrismaClient, key: string, input: { balanceCents: Cents; date: IsoDate }, today: IsoDate): Receipt<{ balanceCents: Cents }> {
+export function setOpeningBalance(db: UserDb, key: string, input: { balanceCents: Cents; date: IsoDate }, today: IsoDate): Receipt<{ balanceCents: Cents }> {
   return runCommand(db, { key, command: "setOpeningBalance", params: input }, setOpeningBalanceCommand(input, today));
 }
 
@@ -83,7 +81,7 @@ export function adjustRealBalanceCommand(input: { targetCents: Cents; date: IsoD
   };
 }
 
-export function adjustRealBalance(db: PrismaClient, key: string, input: { targetCents: Cents; date: IsoDate; reason?: string }, today: IsoDate): Receipt<{ deltaCents: Cents }> {
+export function adjustRealBalance(db: UserDb, key: string, input: { targetCents: Cents; date: IsoDate; reason?: string }, today: IsoDate): Receipt<{ deltaCents: Cents }> {
   return runCommand(db, { key, command: "adjustRealBalance", params: input }, adjustRealBalanceCommand(input, today));
 }
 
@@ -92,8 +90,8 @@ export interface SettingsView {
   opening: { balanceCents: Cents; date: IsoDate } | null;
 }
 
-export async function readSettings(db: PrismaClient): Promise<SettingsView> {
-  const row = await db.settings.findUnique({ where: { id: SETTINGS_ID } });
+export async function readSettings(db: UserDb): Promise<SettingsView> {
+  const row = await db.settings.findUnique({ where: { userId: db.$userId } });
   const opening = row?.openingBalanceCents != null && row.openingDate ? { balanceCents: row.openingBalanceCents, date: toIso(row.openingDate) } : null;
   return { invoiceStartDay: row?.invoiceStartDay ?? MIN_INVOICE_START_DAY, opening };
 }

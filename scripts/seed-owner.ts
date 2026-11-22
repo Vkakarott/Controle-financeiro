@@ -8,7 +8,7 @@ async function main(): Promise<void> {
     email: process.env.OWNER_EMAIL ?? "",
     password: process.env.OWNER_PASSWORD ?? "",
   });
-  process.stdout.write(created ? "Owner created.\n" : "An owner already exists; nothing to do.\n");
+  process.stdout.write(created ? "Account created.\n" : "This e-mail already has an account; nothing to do.\n");
 }
 
 main()

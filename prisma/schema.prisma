@@ -7,7 +7,6 @@ datasource db {
   provider = "postgresql"
 }
 
-// At most one row: a SQL unique index on a constant enforces the single owner (migration single_owner).
 model User {
   id        String   @id @default(cuid())
   name      String
@@ -15,7 +14,27 @@ model User {
   password  String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  settings           Settings?
+  categories         Category[]
+  invoices           Invoice[]
+  recurringTemplates RecurringTemplate[]
+  installmentPlans   InstallmentPlan[]
+  expenses           Expense[]
+  incomes            Income[]
+  reservations       Reservation[]
+  balanceAdjustments BalanceAdjustment[]
+  ledgerEvents       LedgerEvent[]
+  accessTokens       AccessToken[]
 }
+
+// Every model below with `userId` belongs to one user. Read and write them only through
+// forUser() (src/server/db/user-db.ts), which filters by the user and stamps it on new rows.
+// `@default("")` exists only so the generated create types do not ask for userId: a row created
+// outside forUser() gets "" and is refused by the foreign key to User.
+// Links between these models are composite foreign keys on (userId, id): the database refuses an
+// expense of one user pointing to another user's invoice, category, template or plan, and a
+// reservation pointing to another user's expense.
 
 enum Priority {
   high
@@ -44,40 +63,53 @@ enum EntryKind {
   expense
 }
 
-// Single row (id "singleton"). The opening balance stays null until the owner informs it.
+// One row per user. The opening balance stays null until the user informs it.
 model Settings {
-  id                  String    @id @default("singleton")
+  userId              String    @id @default("")
   invoiceStartDay     Int       @default(1)
   openingBalanceCents Int?
   openingDate         DateTime? @db.Date
   updatedAt           DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
 }
 
-// `name` is unique ignoring case through a SQL index on lower(name) (migration category_name_ci).
+// `name` is unique per user ignoring case, through a SQL index on (userId, lower(name)) (migration multi_user).
 model Category {
   id        String    @id @default(cuid())
+  userId    String    @default("")
   name      String
   createdAt DateTime  @default(now())
   deletedAt DateTime?
 
+  user             User                @relation(fields: [userId], references: [id], onDelete: Restrict)
   expenses         Expense[]
   incomes          Income[]
   templates        RecurringTemplate[]
   installmentPlans InstallmentPlan[]
+
+  @@unique([userId, id])
 }
 
+// Periods of one user never overlap (SQL exclusion constraint on userId and the date range).
 model Invoice {
   id          String   @id @default(cuid())
-  periodStart DateTime @unique @db.Date
+  userId      String   @default("")
+  periodStart DateTime @db.Date
   periodEnd   DateTime @db.Date
   createdAt   DateTime @default(now())
 
+  user     User      @relation(fields: [userId], references: [id], onDelete: Restrict)
   expenses Expense[]
   incomes  Income[]
+
+  @@unique([userId, periodStart])
+  @@unique([userId, id])
 }
 
 model RecurringTemplate {
   id                     String    @id @default(cuid())
+  userId                 String    @default("")
   kind                   EntryKind
   name                   String
   amountCents            Int
@@ -90,13 +122,17 @@ model RecurringTemplate {
   createdAt              DateTime  @default(now())
   deletedAt              DateTime?
 
-  category Category? @relation(fields: [categoryId], references: [id])
+  user     User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  category Category? @relation(fields: [userId, categoryId], references: [userId, id], onDelete: Restrict)
   expenses Expense[]
   incomes  Income[]
+
+  @@unique([userId, id])
 }
 
 model InstallmentPlan {
   id                String    @id @default(cuid())
+  userId            String    @default("")
   description       String
   amountCents       Int
   totalInstallments Int
@@ -107,12 +143,16 @@ model InstallmentPlan {
   createdAt         DateTime  @default(now())
   deletedAt         DateTime?
 
-  category Category? @relation(fields: [categoryId], references: [id])
+  user     User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  category Category? @relation(fields: [userId, categoryId], references: [userId, id], onDelete: Restrict)
   expenses Expense[]
+
+  @@unique([userId, id])
 }
 
 model Expense {
   id                String        @id @default(cuid())
+  userId            String        @default("")
   name              String
   amountCents       Int
   categoryId        String?
@@ -130,12 +170,14 @@ model Expense {
   updatedAt         DateTime      @updatedAt
   deletedAt         DateTime?
 
-  invoice         Invoice            @relation(fields: [invoiceId], references: [id])
-  category        Category?          @relation(fields: [categoryId], references: [id])
-  template        RecurringTemplate? @relation(fields: [templateId], references: [id])
-  installmentPlan InstallmentPlan?   @relation(fields: [installmentPlanId], references: [id])
+  user            User               @relation(fields: [userId], references: [id], onDelete: Restrict)
+  invoice         Invoice            @relation(fields: [userId, invoiceId], references: [userId, id])
+  category        Category?          @relation(fields: [userId, categoryId], references: [userId, id], onDelete: Restrict)
+  template        RecurringTemplate? @relation(fields: [userId, templateId], references: [userId, id], onDelete: Restrict)
+  installmentPlan InstallmentPlan?   @relation(fields: [userId, installmentPlanId], references: [userId, id], onDelete: Restrict)
   reservations    Reservation[]
 
+  @@unique([userId, id])
   @@unique([templateId, invoiceId])
   @@unique([installmentPlanId, installmentNumber])
   @@index([invoiceId])
@@ -144,6 +186,7 @@ model Expense {
 
 model Income {
   id            String       @id @default(cuid())
+  userId        String       @default("")
   name          String
   amountCents   Int
   categoryId    String?
@@ -157,56 +200,77 @@ model Income {
   updatedAt     DateTime     @updatedAt
   deletedAt     DateTime?
 
-  invoice  Invoice            @relation(fields: [invoiceId], references: [id])
-  category Category?          @relation(fields: [categoryId], references: [id])
-  template RecurringTemplate? @relation(fields: [templateId], references: [id])
+  user     User               @relation(fields: [userId], references: [id], onDelete: Restrict)
+  invoice  Invoice            @relation(fields: [userId, invoiceId], references: [userId, id])
+  category Category?          @relation(fields: [userId, categoryId], references: [userId, id], onDelete: Restrict)
+  template RecurringTemplate? @relation(fields: [userId, templateId], references: [userId, id], onDelete: Restrict)
 
   @@unique([templateId, invoiceId])
   @@index([invoiceId])
+  @@index([userId])
 }
 
 model Reservation {
   id          String            @id @default(cuid())
+  userId      String            @default("")
   expenseId   String
   amountCents Int
   status      ReservationStatus @default(active)
   createdAt   DateTime          @default(now())
   releasedAt  DateTime?
 
-  expense Expense @relation(fields: [expenseId], references: [id])
+  user    User    @relation(fields: [userId], references: [id], onDelete: Restrict)
+  expense Expense @relation(fields: [userId, expenseId], references: [userId, id])
 
   @@index([expenseId])
+  @@index([userId])
 }
 
-// Manual correction of the real balance (the owner states the real amount; the delta is stored).
+// Manual correction of the real balance (the user states the real amount; the delta is stored).
 model BalanceAdjustment {
   id         String   @id @default(cuid())
+  userId     String   @default("")
   date       DateTime @db.Date
   deltaCents Int
   reason     String?
   createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId])
 }
 
-// Append-only log of every command. `idempotencyKey` makes a repeated command a no-op.
+// Append-only log of every command. `idempotencyKey` makes a repeated command a no-op; keys are
+// per user, so one user's keys can neither collide with nor reveal another's.
 model LedgerEvent {
   id             String   @id @default(cuid())
+  userId         String   @default("")
   seq            Int      @unique @default(autoincrement())
-  idempotencyKey String   @unique
+  idempotencyKey String
   type           String
   payload        Json
   createdAt      DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, idempotencyKey])
 }
 
-// Personal access token for the MCP endpoint. Only the SHA-256 of the secret is stored; the
+// Personal access token for the MCP endpoint: whoever presents it acts as `userId`. Only the SHA-256 of the secret is stored; the
 // secret is shown once, when the token is created. `prefix` helps recognize a token in lists.
 model AccessToken {
   id         String    @id @default(cuid())
+  userId     String    @default("")
   name       String
   tokenHash  String    @unique
   prefix     String
   createdAt  DateTime  @default(now())
   lastUsedAt DateTime?
   revokedAt  DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId])
 }
 
 // Sign-in attempt counter, one row per key ("account:<e-mail>" or "ip:<address>"). Kept in the

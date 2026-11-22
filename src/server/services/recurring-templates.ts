@@ -1,7 +1,7 @@
 import { fail, ok, type Result } from "@/domain/result";
 import type { RecurringTemplate } from "@/domain/types";
 import { validateTemplateInput, type TemplateInput } from "@/domain/schedule-validation";
-import type { PrismaClient } from "@/generated/prisma/client";
+import type { UserDb } from "@/server/db/user-db";
 import { runCommand, type CommandBody, type CommandReceipt, type Tx } from "@/server/commands/run-command";
 import { fromIsoOrNull, toDomainTemplate } from "@/server/mappers";
 import { definedOnly } from "./changes";
@@ -35,7 +35,7 @@ export function createRecurringTemplateCommand(input: TemplateInput): CommandBod
   };
 }
 
-export function createRecurringTemplate(db: PrismaClient, key: string, input: TemplateInput): Receipt<{ id: string }> {
+export function createRecurringTemplate(db: UserDb, key: string, input: TemplateInput): Receipt<{ id: string }> {
   return runCommand(db, { key, command: "createRecurringTemplate", params: input }, createRecurringTemplateCommand(input));
 }
 
@@ -57,7 +57,7 @@ export function updateRecurringTemplateCommand(id: string, changes: UpdateTempla
   };
 }
 
-export function updateRecurringTemplate(db: PrismaClient, key: string, id: string, changes: UpdateTemplateInput): Receipt<{ id: string }> {
+export function updateRecurringTemplate(db: UserDb, key: string, id: string, changes: UpdateTemplateInput): Receipt<{ id: string }> {
   return runCommand(db, { key, command: "updateRecurringTemplate", params: { id, changes } }, updateRecurringTemplateCommand(id, changes));
 }
 
@@ -71,12 +71,12 @@ export function deleteRecurringTemplateCommand(id: string): CommandBody<{ id: st
   };
 }
 
-export function deleteRecurringTemplate(db: PrismaClient, key: string, id: string): Receipt<{ id: string }> {
+export function deleteRecurringTemplate(db: UserDb, key: string, id: string): Receipt<{ id: string }> {
   return runCommand(db, { key, command: "deleteRecurringTemplate", params: { id } }, deleteRecurringTemplateCommand(id));
 }
 
 // Active templates, expenses first, then by day of the month.
-export async function listRecurringTemplates(db: PrismaClient): Promise<RecurringTemplate[]> {
+export async function listRecurringTemplates(db: UserDb): Promise<RecurringTemplate[]> {
   const rows = await db.recurringTemplate.findMany({ where: { deletedAt: null }, orderBy: [{ kind: "desc" }, { dayOfMonth: "asc" }, { name: "asc" }] });
   return rows.map(toDomainTemplate);
 }

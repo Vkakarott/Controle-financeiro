@@ -1,7 +1,8 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { bearerToken, verifyAccessToken } from "@/server/auth/access-tokens";
 import { logger } from "@/server/logger";
-import type { McpDeps } from "./deps";
+import { forUser } from "@/server/db/user-db";
+import type { McpHttpDeps } from "./deps";
 import { createMcpServer } from "./server";
 
 function unauthorized(): Response {
@@ -12,12 +13,13 @@ function unauthorized(): Response {
 }
 
 // Streamable HTTP in stateless mode with plain JSON answers: each request is authenticated by the
-// personal token, gets its own server and transport, and nothing is kept between requests.
-export async function handleMcpRequest(request: Request, deps: McpDeps): Promise<Response> {
-  const token = await verifyAccessToken(deps.db, bearerToken(request.headers.get("authorization")));
+// personal token, gets its own server and transport, and nothing is kept between requests. The
+// server only ever receives a database client confined to the token's user.
+export async function handleMcpRequest(request: Request, deps: McpHttpDeps): Promise<Response> {
+  const token = await verifyAccessToken(deps.prisma, bearerToken(request.headers.get("authorization")));
   if (!token.ok) return unauthorized();
 
-  const server = createMcpServer(deps);
+  const server = createMcpServer({ db: forUser(deps.prisma, token.value.userId), today: deps.today });
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   try {
     await server.connect(transport);

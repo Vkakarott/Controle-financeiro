@@ -1,8 +1,9 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createTestPrisma, resetDatabase } from "@/server/testing/db";
+import { createTestPrisma, resetWithUser, testUserDb } from "@/server/testing/db";
 import { CHAT_READ_TOOLS, CHAT_WRITE_TOOLS, TOOL_NOT_OFFERED_MESSAGE, openChatToolbox, type ChatToolbox } from "./toolbox";
 
-const prisma = createTestPrisma();
+const root = createTestPrisma();
+const prisma = testUserDb(root);
 const deps = { db: prisma, today: () => "2026-11-20" };
 let toolbox: ChatToolbox | undefined;
 
@@ -10,7 +11,7 @@ const open = async (allowWrites: boolean): Promise<ChatToolbox> => (toolbox = aw
 const names = (box: ChatToolbox): string[] => box.definitions.map((tool) => tool.name).sort();
 
 beforeEach(async () => {
-  await resetDatabase(prisma);
+  await resetWithUser(root);
 });
 
 afterEach(async () => {
@@ -19,7 +20,7 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
-  await prisma.$disconnect();
+  await root.$disconnect();
 });
 
 describe("openChatToolbox", () => {

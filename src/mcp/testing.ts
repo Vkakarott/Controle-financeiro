@@ -1,10 +1,10 @@
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import type { PrismaClient } from "@/generated/prisma/client";
+import type { UserDb } from "@/server/db/user-db";
 import { connectInMemory } from "./in-memory";
 
-// A real MCP client talking to the server in memory, for tests.
-export function connectTestClient(db: PrismaClient, today: string): Promise<Client> {
+// A real MCP client talking to the server in memory, for tests, acting as the user of `db`.
+export function connectTestClient(db: UserDb, today: string): Promise<Client> {
   return connectInMemory({ db, today: () => today }, "test");
 }
 

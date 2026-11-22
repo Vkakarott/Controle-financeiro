@@ -1,4 +1,5 @@
-import { CHAT_UNAVAILABLE_MESSAGE, chatConfig } from "@/chat/config";
+import { requireUser } from "@/app/current-user";
+import { accessMessage, chatAccess, chatConfig } from "@/chat/config";
 import { ChatPanel } from "@/components/chat/chat-panel";
 import { Notice } from "@/components/panel/notice";
 import { Section } from "@/components/panel/section";
@@ -8,7 +9,10 @@ export const dynamic = "force-dynamic";
 // A message can take several model calls; the server action behind this page needs the room.
 export const maxDuration = 120;
 
-export default function ChatPage() {
+export default async function ChatPage() {
+  const { user } = await requireUser();
   const config = chatConfig(getEnv());
-  return <Section title="Chat">{config.enabled ? <ChatPanel allowWrites={config.allowWrites} /> : <Notice>{CHAT_UNAVAILABLE_MESSAGE}</Notice>}</Section>;
+  const access = chatAccess(config, user.email);
+  const allowWrites = config.enabled && config.allowWrites;
+  return <Section title="Chat">{access === "allowed" ? <ChatPanel allowWrites={allowWrites} /> : <Notice>{accessMessage(access)}</Notice>}</Section>;
 }

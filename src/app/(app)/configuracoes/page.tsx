@@ -1,15 +1,16 @@
 import { setInvoiceStartDayAction } from "@/app/actions/settings";
+import { requireUser } from "@/app/current-user";
 import { ActionForm } from "@/components/forms/action-form";
 import { Field, NumberInput } from "@/components/forms/fields";
 import { Section } from "@/components/panel/section";
 import { formatDate, formatMoney } from "@/lib/format";
-import { prisma } from "@/lib/prisma";
 import { readSettings } from "@/server/services/settings";
 
 export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
-  const settings = await readSettings(prisma);
+  const { db } = await requireUser();
+  const settings = await readSettings(db);
   return (
     <>
       <Section title="Fatura">

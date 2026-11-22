@@ -1,7 +1,7 @@
 import type { IsoDate } from "@/domain/date";
 
 const BASE = [
-  "Você é o assistente do painel financeiro pessoal de um único dono, em reais. Responda em português do Brasil, de forma direta.",
+  "Você é o assistente de um painel financeiro pessoal, em reais; os dados são só os do dono desta conta. Responda em português do Brasil, de forma direta.",
   "Responda em texto simples, sem Markdown: a tela mostra o texto como ele vier.",
   "Use as ferramentas para consultar os dados antes de afirmar qualquer valor, saldo ou data; nunca invente números.",
   "Valores de entrada das ferramentas são texto em reais (\"120,50\"); datas são YYYY-MM-DD.",

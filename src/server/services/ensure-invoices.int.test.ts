@@ -1,20 +1,21 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { createTestPrisma, resetDatabase } from "@/server/testing/db";
+import { createTestPrisma, resetWithUser, testUserDb } from "@/server/testing/db";
 import { ensureInvoices } from "./ensure-invoices";
 import { createExpense, deleteExpense, updateExpense } from "./expenses";
 import { updateIncome } from "./incomes";
 import { setInvoiceStartDay } from "./settings";
 
-const prisma = createTestPrisma();
+const root = createTestPrisma();
+const prisma = testUserDb(root);
 const day = (iso: string): Date => new Date(`${iso}T00:00:00Z`);
 const iso = (date: Date | null): string | undefined => date?.toISOString().slice(0, 10);
 
 beforeEach(async () => {
-  await resetDatabase(prisma);
+  await resetWithUser(root);
 });
 
 afterAll(async () => {
-  await prisma.$disconnect();
+  await root.$disconnect();
 });
 
 async function ensure(today: string) {

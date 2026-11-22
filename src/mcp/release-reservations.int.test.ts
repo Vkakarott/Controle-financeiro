@@ -3,15 +3,16 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { fail } from "@/domain/result";
 import { runCommand } from "@/server/commands/run-command";
 import { releaseReservationCommand } from "@/server/services/reservations";
-import { createTestPrisma, resetDatabase } from "@/server/testing/db";
+import { createTestPrisma, resetWithUser, testUserDb } from "@/server/testing/db";
 import { releaseAllCommand } from "./money-tools";
 import { callTool, connectTestClient } from "./testing";
 
-const prisma = createTestPrisma();
+const root = createTestPrisma();
+const prisma = testUserDb(root);
 let client: Client;
 
 beforeEach(async () => {
-  await resetDatabase(prisma);
+  await resetWithUser(root);
   client = await connectTestClient(prisma, "2026-11-15");
   await callTool(client, "set_opening_balance", { balance: "1.000" });
   await callTool(client, "create_expense", { name: "Aluguel", amount: "800", dueDate: "2026-11-20" });
@@ -20,7 +21,7 @@ beforeEach(async () => {
 });
 
 afterAll(async () => {
-  await prisma.$disconnect();
+  await root.$disconnect();
 });
 
 const active = () => prisma.reservation.count({ where: { status: "active" } });

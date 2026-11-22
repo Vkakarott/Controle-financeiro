@@ -1,20 +1,21 @@
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { createTestPrisma, resetDatabase } from "@/server/testing/db";
+import { createTestPrisma, resetWithUser, testUserDb } from "@/server/testing/db";
 import { callTool, connectTestClient } from "./testing";
 
-const prisma = createTestPrisma();
+const root = createTestPrisma();
+const prisma = testUserDb(root);
 const TODAY = "2026-11-15";
 let client: Client;
 
 beforeEach(async () => {
-  await resetDatabase(prisma);
+  await resetWithUser(root);
   client = await connectTestClient(prisma, TODAY);
   await callTool(client, "set_opening_balance", { balance: "1.000,00" });
 });
 
 afterAll(async () => {
-  await prisma.$disconnect();
+  await root.$disconnect();
 });
 
 const call = (name: string, args: Record<string, unknown> = {}) => callTool(client, name, args);
@@ -108,7 +109,7 @@ describe("money tools", () => {
   });
 
   it("refuses an opening balance dated in the future", async () => {
-    await resetDatabase(prisma);
+    await resetWithUser(root);
     expect(await call("set_opening_balance", { balance: "10", date: "2026-11-16" })).toMatchObject({ isError: true, data: { code: "future_opening_date" } });
   });
 

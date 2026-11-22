@@ -1,26 +1,28 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { Prisma, type PrismaClient } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import type { Tx } from "@/server/commands/run-command";
-import { createTestPrisma, resetDatabase } from "@/server/testing/db";
+import type { UserDb } from "@/server/db/user-db";
+import { createTestPrisma, resetWithUser, testUserDb } from "@/server/testing/db";
 import { INTERNAL_ERROR_MESSAGE } from "./guard";
 import { callTool, connectTestClient } from "./testing";
 
 const logged = vi.hoisted(() => vi.fn());
 vi.mock("@/server/logger", () => ({ logger: { error: logged, info: vi.fn(), warn: vi.fn() } }));
 
-const prisma = createTestPrisma();
+const root = createTestPrisma();
+const prisma = testUserDb(root);
 
 beforeEach(async () => {
-  await resetDatabase(prisma);
+  await resetWithUser(root);
   logged.mockClear();
 });
 
 afterAll(async () => {
-  await prisma.$disconnect();
+  await root.$disconnect();
 });
 
 // A database that fails with the kind of detail Prisma puts in its messages.
-const broken = new Proxy({} as PrismaClient, {
+const broken = new Proxy({} as UserDb, {
   get: () => {
     throw new Error("Invalid `tx.expense.create()` invocation in /Users/secret/path.ts:40 P2020");
   },

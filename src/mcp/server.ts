@@ -7,7 +7,7 @@ import { registerReadTools } from "./read-tools";
 import { registerRegistryTools } from "./registry-tools";
 
 const INSTRUCTIONS = [
-  "Painel financeiro pessoal de um único dono, em reais. Responda em português.",
+  "Painel financeiro pessoal, em reais; os dados são só os do dono deste acesso. Responda em português.",
   "Valores de entrada são texto em reais (\"120,50\" ou \"120.50\"); datas são YYYY-MM-DD; \"hoje\" é o dia em São Paulo.",
   "Despesas e entradas pertencem a faturas (períodos mensais). Use get_summary para começar.",
   "Pode citar lançamentos pelo nome: se houver mais de um, a ferramenta devolve candidatos e não grava nada; pergunte ao dono qual é.",

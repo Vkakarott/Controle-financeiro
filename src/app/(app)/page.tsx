@@ -1,4 +1,5 @@
 import { ExpenseActions, IncomeActions, NewEntries } from "@/components/entries/entry-actions";
+import { requireUser } from "@/app/current-user";
 import { ReservationControls } from "@/components/entries/reservations";
 import { AdjustBalance } from "@/components/panel/adjust-balance";
 import { BalanceCards } from "@/components/panel/balance-cards";
@@ -8,7 +9,6 @@ import { OpeningBalanceSetup } from "@/components/panel/opening-balance";
 import { Projection } from "@/components/panel/projection";
 import { Transit } from "@/components/panel/transit";
 import { Upcoming } from "@/components/panel/upcoming";
-import { prisma } from "@/lib/prisma";
 import { today } from "@/server/clock";
 import { loadPanel } from "@/server/panel";
 import { listCategories } from "@/server/services/categories";
@@ -16,10 +16,11 @@ import { listCategories } from "@/server/services/categories";
 export const dynamic = "force-dynamic";
 
 export default async function HomePage({ searchParams }: { searchParams: Promise<{ fatura?: string }> }) {
+  const { db } = await requireUser();
   const { fatura } = await searchParams;
   const now = today();
-  const { dashboard, warning } = await loadPanel(prisma, now, { invoiceId: fatura });
-  const context = { today: now, categories: await listCategories(prisma), invoices: dashboard.invoiceOptions };
+  const { dashboard, warning } = await loadPanel(db, now, { invoiceId: fatura });
+  const context = { today: now, categories: await listCategories(db), invoices: dashboard.invoiceOptions };
 
   if (dashboard.openingBalanceRequired || !dashboard.balances) return <OpeningBalanceSetup today={now} />;
 

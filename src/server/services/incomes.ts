@@ -2,7 +2,7 @@ import type { IsoDate } from "@/domain/date";
 import type { Cents } from "@/domain/money";
 import { fail, ok, type Result } from "@/domain/result";
 import { checkInvoiceMove, validateIncomeInput, validateReceipt, type IncomeInput } from "@/domain/validation";
-import type { PrismaClient } from "@/generated/prisma/client";
+import type { UserDb } from "@/server/db/user-db";
 import { runCommand, type CommandBody, type CommandReceipt, type Tx } from "@/server/commands/run-command";
 import { fromIso, toDomainIncome } from "@/server/mappers";
 import { definedOnly } from "./changes";
@@ -42,7 +42,7 @@ export function createIncomeCommand(input: CreateIncomeInput): CommandBody<{ id:
   };
 }
 
-export function createIncome(db: PrismaClient, key: string, input: CreateIncomeInput): Receipt<{ id: string }> {
+export function createIncome(db: UserDb, key: string, input: CreateIncomeInput): Receipt<{ id: string }> {
   return runCommand(db, { key, command: "createIncome", params: input }, createIncomeCommand(input));
 }
 
@@ -72,7 +72,7 @@ export function updateIncomeCommand(id: string, changes: UpdateIncomeInput): Com
   };
 }
 
-export function updateIncome(db: PrismaClient, key: string, id: string, changes: UpdateIncomeInput): Receipt<{ id: string }> {
+export function updateIncome(db: UserDb, key: string, id: string, changes: UpdateIncomeInput): Receipt<{ id: string }> {
   return runCommand(db, { key, command: "updateIncome", params: { id, changes } }, updateIncomeCommand(id, changes));
 }
 
@@ -87,7 +87,7 @@ export function deleteIncomeCommand(id: string): CommandBody<{ id: string }> {
   };
 }
 
-export function deleteIncome(db: PrismaClient, key: string, id: string): Receipt<{ id: string }> {
+export function deleteIncome(db: UserDb, key: string, id: string): Receipt<{ id: string }> {
   return runCommand(db, { key, command: "deleteIncome", params: { id } }, deleteIncomeCommand(id));
 }
 
@@ -110,6 +110,6 @@ export function receiveIncomeCommand(input: ReceiveIncomeInput, today: IsoDate):
   };
 }
 
-export function receiveIncome(db: PrismaClient, key: string, input: ReceiveIncomeInput, today: IsoDate): Receipt<{ id: string; receivedCents: Cents }> {
+export function receiveIncome(db: UserDb, key: string, input: ReceiveIncomeInput, today: IsoDate): Receipt<{ id: string; receivedCents: Cents }> {
   return runCommand(db, { key, command: "receiveIncome", params: input }, receiveIncomeCommand(input, today));
 }

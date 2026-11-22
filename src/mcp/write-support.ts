@@ -3,7 +3,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { parseBRL, type Cents } from "@/domain/money";
 import { fail, ok, type DomainError, type Result } from "@/domain/result";
-import type { PrismaClient } from "@/generated/prisma/client";
+import type { UserDb } from "@/server/db/user-db";
 import { runCommand, type CommandBody, type CommandOutcome, type Tx } from "@/server/commands/run-command";
 import { candidatesOf, resolveCategory } from "@/server/services/lookup";
 import { failure, success } from "./results";
@@ -66,7 +66,7 @@ function keyFor(tool: string, args: McpOperation): string {
 // event all happen together, so nothing can change between finding "Wi-Fi" and paying it. A retry
 // of the same call is answered from the ledger before any name is resolved again.
 export async function toolCommand<T>(
-  db: PrismaClient,
+  db: UserDb,
   tool: string,
   args: McpOperation & Record<string, unknown>,
   body: CommandBody<T>,

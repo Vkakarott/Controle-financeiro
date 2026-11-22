@@ -5,14 +5,11 @@ import { act } from "./act";
 
 // vi.mock calls are hoisted above the imports, so ./act sees the mocks.
 const mocks = vi.hoisted(() => ({
-  auth: vi.fn(),
-  isOwnerSession: vi.fn(),
+  currentUser: vi.fn(),
   revalidatePath: vi.fn(),
 }));
 
-vi.mock("@/auth", () => ({ auth: mocks.auth }));
-vi.mock("@/lib/prisma", () => ({ prisma: {} }));
-vi.mock("@/server/auth/owner-session", () => ({ isOwnerSession: mocks.isOwnerSession }));
+vi.mock("@/app/current-user", () => ({ currentUser: mocks.currentUser }));
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock("@/server/logger", () => ({ logger: { error: vi.fn() } }));
 
@@ -28,9 +25,8 @@ const parse = (data: FormData) => text(data, "name", "o nome");
 describe("act", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("refuses a session that is not the owner's (invalid or revoked) without running the command", async () => {
-    mocks.auth.mockResolvedValue({ user: { id: "removed-user" } });
-    mocks.isOwnerSession.mockResolvedValue(false);
+  it("refuses a request without a signed-in user (no session, or a user removed since) without running the command", async () => {
+    mocks.currentUser.mockResolvedValue(null);
     const execute = vi.fn(async () => ok(true));
 
     const state = await act(form(), parse, execute, "Salvo.");
@@ -40,15 +36,13 @@ describe("act", () => {
     expect(mocks.revalidatePath).not.toHaveBeenCalled();
   });
 
-  it("runs the command for the owner and refreshes the pages", async () => {
-    const session = { user: { id: "owner" } };
-    mocks.auth.mockResolvedValue(session);
-    mocks.isOwnerSession.mockResolvedValue(true);
+  it("runs the command with the signed-in user's database and refreshes the pages", async () => {
+    const db = { $userId: "user-1" };
+    mocks.currentUser.mockResolvedValue({ user: { id: "user-1", email: "a@example.com", name: "A" }, db });
     const execute = vi.fn(async () => ok(true));
 
     expect(await act(form(), parse, execute, "Salvo.")).toMatchObject({ status: "ok" });
-    expect(mocks.isOwnerSession).toHaveBeenCalledWith({}, session);
-    expect(execute).toHaveBeenCalledWith("k1", "Luz");
+    expect(execute).toHaveBeenCalledWith(db, "k1", "Luz");
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/", "layout");
   });
 });

@@ -4,20 +4,21 @@ import { createExpense } from "@/server/services/expenses";
 import { createIncome } from "@/server/services/incomes";
 import { createRecurringTemplate } from "@/server/services/recurring-templates";
 import { setOpeningBalance } from "@/server/services/settings";
-import { createTestPrisma, resetDatabase } from "@/server/testing/db";
+import { createTestPrisma, resetWithUser, testUserDb } from "@/server/testing/db";
 import { callTool, connectTestClient } from "./testing";
 
-const prisma = createTestPrisma();
+const root = createTestPrisma();
+const prisma = testUserDb(root);
 const TODAY = "2026-11-15";
 let client: Client;
 
 beforeEach(async () => {
-  await resetDatabase(prisma);
+  await resetWithUser(root);
   client = await connectTestClient(prisma, TODAY);
 });
 
 afterAll(async () => {
-  await prisma.$disconnect();
+  await root.$disconnect();
 });
 
 async function seed(): Promise<void> {

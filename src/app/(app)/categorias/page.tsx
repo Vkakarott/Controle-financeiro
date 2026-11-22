@@ -1,15 +1,16 @@
 import { createCategoryAction, deleteCategoryAction, renameCategoryAction } from "@/app/actions/registry";
+import { requireUser } from "@/app/current-user";
 import { ActionForm } from "@/components/forms/action-form";
 import { Field, TextInput } from "@/components/forms/fields";
 import { Disclosure } from "@/components/panel/disclosure";
 import { Empty, Section } from "@/components/panel/section";
-import { prisma } from "@/lib/prisma";
 import { listCategories } from "@/server/services/categories";
 
 export const dynamic = "force-dynamic";
 
 export default async function CategoriesPage() {
-  const categories = (await listCategories(prisma)).filter((c) => !c.deleted);
+  const { db } = await requireUser();
+  const categories = (await listCategories(db)).filter((c) => !c.deleted);
   return (
     <Section title="Categorias">
       <ActionForm action={createCategoryAction} submitLabel="Adicionar" className="mb-4 max-w-sm">

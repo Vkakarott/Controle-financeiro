@@ -1,17 +1,18 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createAccessToken, revokeAccessToken } from "@/server/auth/access-tokens";
-import { createTestPrisma, resetDatabase } from "@/server/testing/db";
+import { TEST_USER_ID, createTestPrisma, resetWithUser, testUserDb } from "@/server/testing/db";
 import { handleMcpRequest } from "./http";
 
-const prisma = createTestPrisma();
-const deps = { db: prisma, today: () => "2026-11-15" };
+const root = createTestPrisma();
+const prisma = testUserDb(root);
+const deps = { prisma: root, today: () => "2026-11-15" };
 
 beforeEach(async () => {
-  await resetDatabase(prisma);
+  await resetWithUser(root);
 });
 
 afterAll(async () => {
-  await prisma.$disconnect();
+  await root.$disconnect();
 });
 
 function rpc(method: string, token?: string, params: Record<string, unknown> = {}): Request {
@@ -29,7 +30,7 @@ function rpc(method: string, token?: string, params: Record<string, unknown> = {
 const initialize = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } };
 
 async function token(): Promise<{ id: string; token: string }> {
-  const created = await createAccessToken(prisma, "teste");
+  const created = await createAccessToken(root, TEST_USER_ID, "teste");
   if (!created.ok) throw new Error(created.error.code);
   return created.value;
 }
@@ -54,7 +55,7 @@ describe("handleMcpRequest", () => {
     const body = (await list.json()) as { result: { tools: { name: string }[] } };
     expect(body.result.tools.map((t) => t.name)).toContain("get_summary");
 
-    await revokeAccessToken(prisma, id);
+    await revokeAccessToken(root, TEST_USER_ID, id);
     expect((await handleMcpRequest(rpc("tools/list", secret), deps)).status).toBe(401);
   });
 });

@@ -1,17 +1,18 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import type { TemplateInput } from "@/domain/schedule-validation";
-import { createTestPrisma, resetDatabase } from "@/server/testing/db";
+import { createTestPrisma, resetWithUser, testUserDb } from "@/server/testing/db";
 import { ensureInvoices } from "./ensure-invoices";
 import { createRecurringTemplate, deleteRecurringTemplate, listRecurringTemplates, updateRecurringTemplate } from "./recurring-templates";
 
-const prisma = createTestPrisma();
+const root = createTestPrisma();
+const prisma = testUserDb(root);
 
 beforeEach(async () => {
-  await resetDatabase(prisma);
+  await resetWithUser(root);
 });
 
 afterAll(async () => {
-  await prisma.$disconnect();
+  await root.$disconnect();
 });
 
 const internet: TemplateInput = { kind: "expense", name: "Internet", amountCents: 10_000, dayOfMonth: 10, availableDaysBeforeDue: 5 };

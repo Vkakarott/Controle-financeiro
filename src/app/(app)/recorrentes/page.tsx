@@ -1,11 +1,11 @@
 import { createTemplateAction, deleteTemplateAction, updateTemplateAction } from "@/app/actions/registry";
+import { requireUser } from "@/app/current-user";
 import { ActionForm } from "@/components/forms/action-form";
 import { Disclosure } from "@/components/panel/disclosure";
 import { Empty, Section } from "@/components/panel/section";
 import { TemplateFields } from "@/components/registry/template-fields";
 import type { RecurringTemplate } from "@/domain/types";
 import { formatDate, formatMoney } from "@/lib/format";
-import { prisma } from "@/lib/prisma";
 import { listCategories, type CategoryItem } from "@/server/services/categories";
 import { listRecurringTemplates } from "@/server/services/recurring-templates";
 
@@ -42,7 +42,8 @@ function TemplateRow({ template, categories }: { template: RecurringTemplate; ca
 }
 
 export default async function TemplatesPage() {
-  const [templates, categories] = await Promise.all([listRecurringTemplates(prisma), listCategories(prisma)]);
+  const { db } = await requireUser();
+  const [templates, categories] = await Promise.all([listRecurringTemplates(db), listCategories(db)]);
   return (
     <Section title="Recorrentes" actions={<NewTemplate categories={categories} />}>
       <p className="mb-3 text-sm text-zinc-500">Lançados automaticamente a cada fatura, a partir da atual. Editar vale para as próximas.</p>

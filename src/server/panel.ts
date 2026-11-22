@@ -1,5 +1,5 @@
 import type { IsoDate } from "@/domain/date";
-import type { PrismaClient } from "@/generated/prisma/client";
+import type { UserDb } from "@/server/db/user-db";
 import { getDashboard, type Dashboard, type DashboardOptions } from "./services/dashboard";
 import { ensureInvoices } from "./services/ensure-invoices";
 
@@ -9,7 +9,7 @@ export interface Panel {
 }
 
 // What every screen needs: the invoices up to today exist and are filled, then one consistent read.
-export async function loadPanel(db: PrismaClient, today: IsoDate, options: DashboardOptions = {}): Promise<Panel> {
+export async function loadPanel(db: UserDb, today: IsoDate, options: DashboardOptions = {}): Promise<Panel> {
   const ensured = await ensureInvoices(db, today);
   const dashboard = await getDashboard(db, today, options);
   return { dashboard, warning: ensured.ok ? null : ensured.error.message };

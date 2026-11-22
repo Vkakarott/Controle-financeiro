@@ -3,7 +3,7 @@ import { invoiceKeyContaining, invoicePeriod } from "@/domain/invoice-period";
 import { fail, ok, type Result } from "@/domain/result";
 import type { InstallmentPlan } from "@/domain/types";
 import { validatePlanInput, type PlanInput } from "@/domain/schedule-validation";
-import type { PrismaClient } from "@/generated/prisma/client";
+import type { UserDb } from "@/server/db/user-db";
 import { runCommand, type CommandBody, type CommandReceipt, type Tx } from "@/server/commands/run-command";
 import { fromIso, toDomainPlan, toIso } from "@/server/mappers";
 import { definedOnly } from "./changes";
@@ -63,7 +63,7 @@ export function createInstallmentPlanCommand(input: CreatePlanInput): CommandBod
   };
 }
 
-export function createInstallmentPlan(db: PrismaClient, key: string, input: CreatePlanInput): Receipt<{ id: string }> {
+export function createInstallmentPlan(db: UserDb, key: string, input: CreatePlanInput): Receipt<{ id: string }> {
   return runCommand(db, { key, command: "createInstallmentPlan", params: input }, createInstallmentPlanCommand(input));
 }
 
@@ -94,7 +94,7 @@ export function updateInstallmentPlanCommand(id: string, changes: UpdatePlanInpu
   };
 }
 
-export function updateInstallmentPlan(db: PrismaClient, key: string, id: string, changes: UpdatePlanInput): Receipt<{ id: string }> {
+export function updateInstallmentPlan(db: UserDb, key: string, id: string, changes: UpdatePlanInput): Receipt<{ id: string }> {
   return runCommand(db, { key, command: "updateInstallmentPlan", params: { id, changes } }, updateInstallmentPlanCommand(id, changes));
 }
 
@@ -108,7 +108,7 @@ export function deleteInstallmentPlanCommand(id: string): CommandBody<{ id: stri
   };
 }
 
-export function deleteInstallmentPlan(db: PrismaClient, key: string, id: string): Receipt<{ id: string }> {
+export function deleteInstallmentPlan(db: UserDb, key: string, id: string): Receipt<{ id: string }> {
   return runCommand(db, { key, command: "deleteInstallmentPlan", params: { id } }, deleteInstallmentPlanCommand(id));
 }
 
@@ -116,7 +116,7 @@ export interface PlanItem extends InstallmentPlan {
   createdInstallments: number; // installments already launched (deleted ones included)
 }
 
-export async function listInstallmentPlans(db: PrismaClient): Promise<PlanItem[]> {
+export async function listInstallmentPlans(db: UserDb): Promise<PlanItem[]> {
   const [rows, counts] = await Promise.all([
     db.installmentPlan.findMany({ where: { deletedAt: null }, orderBy: [{ firstInvoiceStart: "desc" }, { description: "asc" }] }),
     db.expense.groupBy({ by: ["installmentPlanId"], where: { installmentPlanId: { not: null } }, _count: { _all: true } }),

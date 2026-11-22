@@ -3,7 +3,7 @@ import type { IsoDate } from "@/domain/date";
 import type { Cents } from "@/domain/money";
 import { fail, ok, type Result } from "@/domain/result";
 import { checkInvoiceMove, checkPayableToday, validateExpenseInput, validatePayment, type ExpenseInput } from "@/domain/validation";
-import type { PrismaClient } from "@/generated/prisma/client";
+import type { UserDb } from "@/server/db/user-db";
 import { runCommand, type CommandBody, type CommandReceipt, type Tx } from "@/server/commands/run-command";
 import { fromIso, fromIsoOrNull, toDomainExpense, toDomainReservation } from "@/server/mappers";
 import { definedOnly } from "./changes";
@@ -44,7 +44,7 @@ export function createExpenseCommand(input: CreateExpenseInput): CommandBody<{ i
   };
 }
 
-export function createExpense(db: PrismaClient, key: string, input: CreateExpenseInput): Receipt<{ id: string }> {
+export function createExpense(db: UserDb, key: string, input: CreateExpenseInput): Receipt<{ id: string }> {
   return runCommand(db, { key, command: "createExpense", params: input }, createExpenseCommand(input));
 }
 
@@ -87,7 +87,7 @@ export function updateExpenseCommand(id: string, changes: UpdateExpenseInput): C
   };
 }
 
-export function updateExpense(db: PrismaClient, key: string, id: string, changes: UpdateExpenseInput): Receipt<{ id: string }> {
+export function updateExpense(db: UserDb, key: string, id: string, changes: UpdateExpenseInput): Receipt<{ id: string }> {
   return runCommand(db, { key, command: "updateExpense", params: { id, changes } }, updateExpenseCommand(id, changes));
 }
 
@@ -103,7 +103,7 @@ export function deleteExpenseCommand(id: string): CommandBody<{ id: string }> {
   };
 }
 
-export function deleteExpense(db: PrismaClient, key: string, id: string): Receipt<{ id: string }> {
+export function deleteExpense(db: UserDb, key: string, id: string): Receipt<{ id: string }> {
   return runCommand(db, { key, command: "deleteExpense", params: { id } }, deleteExpenseCommand(id));
 }
 
@@ -139,6 +139,6 @@ export function payExpenseCommand(input: PayExpenseInput, today: IsoDate): Comma
   };
 }
 
-export function payExpense(db: PrismaClient, key: string, input: PayExpenseInput, today: IsoDate): Receipt<{ id: string; paidCents: Cents }> {
+export function payExpense(db: UserDb, key: string, input: PayExpenseInput, today: IsoDate): Receipt<{ id: string; paidCents: Cents }> {
   return runCommand(db, { key, command: "payExpense", params: input }, payExpenseCommand(input, today));
 }

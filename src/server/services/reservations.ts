@@ -1,7 +1,7 @@
 import type { Cents } from "@/domain/money";
 import { checkReservation } from "@/domain/balance";
 import { fail, ok, type Result } from "@/domain/result";
-import type { PrismaClient } from "@/generated/prisma/client";
+import type { UserDb } from "@/server/db/user-db";
 import { runCommand, type CommandBody, type CommandReceipt } from "@/server/commands/run-command";
 import { toDomainExpense } from "@/server/mappers";
 import { balancesOf, loadMoneyState } from "./ledger-state";
@@ -26,7 +26,7 @@ export function reserveForExpenseCommand(input: { expenseId: string; amountCents
   };
 }
 
-export function reserveForExpense(db: PrismaClient, key: string, input: { expenseId: string; amountCents: Cents }): Receipt<{ id: string }> {
+export function reserveForExpense(db: UserDb, key: string, input: { expenseId: string; amountCents: Cents }): Receipt<{ id: string }> {
   return runCommand(db, { key, command: "reserveForExpense", params: input }, reserveForExpenseCommand(input));
 }
 
@@ -41,6 +41,6 @@ export function releaseReservationCommand(reservationId: string): CommandBody<{ 
   };
 }
 
-export function releaseReservation(db: PrismaClient, key: string, reservationId: string): Receipt<{ id: string }> {
+export function releaseReservation(db: UserDb, key: string, reservationId: string): Receipt<{ id: string }> {
   return runCommand(db, { key, command: "releaseReservation", params: { reservationId } }, releaseReservationCommand(reservationId));
 }

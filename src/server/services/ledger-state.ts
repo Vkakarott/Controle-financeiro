@@ -22,7 +22,7 @@ export interface MoneyState {
 // Everything the balance depends on. Deleted rows never count; the data set of a single person is small.
 export async function loadMoneyState(tx: Tx): Promise<MoneyState> {
   const [settings, incomes, expenses, reservations, adjustments] = await Promise.all([
-    tx.settings.findUnique({ where: { id: "singleton" } }),
+    tx.settings.findUnique({ where: { userId: tx.$userId } }),
     tx.income.findMany({ where: { deletedAt: null } }),
     tx.expense.findMany({ where: { deletedAt: null } }),
     tx.reservation.findMany({ where: { expense: { deletedAt: null } } }),

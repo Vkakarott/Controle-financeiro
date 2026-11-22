@@ -1,19 +1,20 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { createTestPrisma, resetDatabase } from "@/server/testing/db";
+import { createTestPrisma, resetWithUser, testUserDb } from "@/server/testing/db";
 import { createExpense, payExpense } from "./expenses";
 import { createIncome, receiveIncome } from "./incomes";
 import { balancesOf, loadMoneyState } from "./ledger-state";
 import { releaseReservation, reserveForExpense } from "./reservations";
 import { adjustRealBalance, readSettings, setInvoiceStartDay, setOpeningBalance } from "./settings";
 
-const prisma = createTestPrisma();
+const root = createTestPrisma();
+const prisma = testUserDb(root);
 
 beforeEach(async () => {
-  await resetDatabase(prisma);
+  await resetWithUser(root);
 });
 
 afterAll(async () => {
-  await prisma.$disconnect();
+  await root.$disconnect();
 });
 
 async function expense(key: string, amountCents: number): Promise<string> {

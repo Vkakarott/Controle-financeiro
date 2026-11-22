@@ -1,17 +1,18 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { createTestPrisma, resetDatabase } from "@/server/testing/db";
+import { createTestPrisma, resetWithUser, testUserDb } from "@/server/testing/db";
 import { createCategory, deleteCategory, listCategories, renameCategory } from "./categories";
 import { createExpense, updateExpense } from "./expenses";
 import { createIncome, updateIncome } from "./incomes";
 
-const prisma = createTestPrisma();
+const root = createTestPrisma();
+const prisma = testUserDb(root);
 
 beforeEach(async () => {
-  await resetDatabase(prisma);
+  await resetWithUser(root);
 });
 
 afterAll(async () => {
-  await prisma.$disconnect();
+  await root.$disconnect();
 });
 
 async function category(key: string, name: string): Promise<string> {

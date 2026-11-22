@@ -1,15 +1,16 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { createTestPrisma, resetDatabase } from "@/server/testing/db";
+import { createTestPrisma, resetWithUser, testUserDb } from "@/server/testing/db";
 
-const prisma = createTestPrisma();
+const root = createTestPrisma();
+const prisma = testUserDb(root);
 const day = (iso: string): Date => new Date(`${iso}T00:00:00Z`);
 
 beforeEach(async () => {
-  await resetDatabase(prisma);
+  await resetWithUser(root);
 });
 
 afterAll(async () => {
-  await prisma.$disconnect();
+  await root.$disconnect();
 });
 
 async function createInvoice(start = "2026-11-01", end = "2026-11-30"): Promise<string> {
@@ -18,7 +19,7 @@ async function createInvoice(start = "2026-11-01", end = "2026-11-30"): Promise<
 }
 
 async function defaultInvoiceId(): Promise<string> {
-  const existing = await prisma.invoice.findUnique({ where: { periodStart: day("2026-11-01") } });
+  const existing = await prisma.invoice.findFirst({ where: { periodStart: day("2026-11-01") } });
   return existing?.id ?? createInvoice();
 }
 
@@ -59,10 +60,10 @@ describe("database constraints", () => {
     await expect(createInvoice("2026-12-01", "2026-12-31")).resolves.toBeTruthy();
   });
 
-  it("restricts the invoice start day to 1..28 and keeps a single settings row", async () => {
+  it("restricts the invoice start day to 1..28 and keeps a single settings row per user", async () => {
     await expect(prisma.settings.create({ data: { invoiceStartDay: 29 } })).rejects.toThrow();
-    await expect(prisma.settings.create({ data: { id: "other" } })).rejects.toThrow();
     await expect(prisma.settings.create({ data: {} })).resolves.toBeTruthy();
+    await expect(prisma.settings.create({ data: {} })).rejects.toThrow();
   });
 
   it("requires the opening balance and its date together", async () => {

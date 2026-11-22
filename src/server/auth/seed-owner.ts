@@ -12,10 +12,11 @@ export const ownerSchema = z.object({
 
 export type OwnerInput = z.input<typeof ownerSchema>;
 
-// The app has a single owner: once any user exists, seeding does nothing.
+// Creates an account from the command line (the first one in a new database, for instance).
+// An e-mail that already has an account is left alone.
 export async function seedOwner(prisma: PrismaClient, input: OwnerInput): Promise<{ created: boolean }> {
   const owner = ownerSchema.parse(input);
-  if ((await prisma.user.count()) > 0) return { created: false };
+  if ((await prisma.user.count({ where: { email: owner.email } })) > 0) return { created: false };
 
   const password = await bcrypt.hash(owner.password, BCRYPT_COST);
   await prisma.user.create({ data: { ...owner, password } });

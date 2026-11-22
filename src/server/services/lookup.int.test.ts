@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { createTestPrisma, resetDatabase } from "@/server/testing/db";
+import { createTestPrisma, resetWithUser, testUserDb } from "@/server/testing/db";
 import { createCategory } from "./categories";
 import { createExpense, deleteExpense, payExpense } from "./expenses";
 import { createIncome } from "./incomes";
@@ -7,14 +7,15 @@ import { createInstallmentPlan } from "./installment-plans";
 import { candidatesOf, resolveCategory, resolveExpense, resolveIncome, resolvePlan, resolveTemplate } from "./lookup";
 import { createRecurringTemplate } from "./recurring-templates";
 
-const prisma = createTestPrisma();
+const root = createTestPrisma();
+const prisma = testUserDb(root);
 
 beforeEach(async () => {
-  await resetDatabase(prisma);
+  await resetWithUser(root);
 });
 
 afterAll(async () => {
-  await prisma.$disconnect();
+  await root.$disconnect();
 });
 
 async function expense(key: string, name: string, dueDate: string): Promise<string> {
