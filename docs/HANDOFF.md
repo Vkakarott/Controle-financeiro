@@ -5,11 +5,11 @@ Branch local: `feat/redesign-phase-0` (nada foi enviado a remoto).
 
 ## Estado atual (22/11/2026)
 
-- **Trabalho parado por decisão do dono.** Concluídos: fase 0, domínio (1.1 a 1.9), banco e serviços (1.10 a 1.16), painel (1.17 a 1.22), MCP com token pessoal, limite de tentativas do login, painel no celular (cartões), as correções de quatro revisões e, em 22/11, as três rodadas da revisão do Codex sobre o limite do login (terminadas em GO) e o banco de produção na Neon.
-- Último commit de código: `7ab32f6`; último commit de documentação: este arquivo. Tudo é local; nada foi enviado a remoto.
-- 454 testes passando (Vitest, unitários e de integração), lint sem erros (1 aviso antigo em `src/components/ui/chart.tsx`), `tsc` e `npm run build` limpos.
+- Concluídos: fase 0, domínio (1.1 a 1.9), banco e serviços (1.10 a 1.16), painel (1.17 a 1.22), MCP com token pessoal, limite de tentativas do login, painel no celular (cartões), as correções de quatro revisões e, em 22/11, as três rodadas da revisão do Codex sobre o limite do login (terminadas em GO) o banco de produção na Neon e a primeira versão do chat integrado.
+- Último commit de código: `15d3ae3`; último commit de documentação: este arquivo. Tudo é local; nada foi enviado a remoto.
+- 496 testes passando (Vitest, unitários e de integração), lint sem erros (1 aviso antigo em `src/components/ui/chart.tsx`), `tsc` e `npm run build` limpos.
 - Banco de produção: projeto Neon `controle-financeiro` criado em 22/11, com as 6 migrações aplicadas e o schema em dia. O `finance` local também está em dia.
-- Não feito, por depender do dono: OAuth do MCP, publicação (domínio HTTPS) e `seed:owner` na Neon. Não começado: chat integrado.
+- Não feito, por depender do dono: OAuth do MCP, publicação (domínio HTTPS), `seed:owner` na Neon e a chave `ANTHROPIC_API_KEY` (sem ela o chat fica desligado). O chat nunca foi executado contra a API real.
 
 ## O que foi feito
 
@@ -122,6 +122,17 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 - O `prisma migrate` deve usar a conexão direta (sem `-pooler` no host), via `DIRECT_URL`; a `DATABASE_URL` do app pode ser a pooled. No `.env.neon` está só a pooled; o deploy de 22/11 derivou a direta na hora.
 - No `finance` local, as 4 migrações que faltavam foram aplicadas em 22/11, com backup prévio em `~/Documents/backups/finance_pre-migrate_20261122-180149.dump`.
 
+**Chat integrado, primeira versão (22/11), em `src/chat`, `src/app/(app)/chat` e `src/components/chat`**
+- Página `/chat` (no menu), só para o dono com sessão. O dono escreve, o servidor chama o Claude pela Messages API (`@anthropic-ai/sdk` 1.12.0, fixado) e o modelo usa as mesmas ferramentas do MCP para consultar os dados.
+- `d94a3ec` — variáveis: `ANTHROPIC_API_KEY` (liga o chat), `CHAT_MODEL` (padrão `claude-opus-5-5`) e `CHAT_ALLOW_WRITES` (padrão `false`). Todas validadas em `src/server/env.ts` e descritas no `.env.example`.
+- `bff1bb3` — ferramentas (`src/chat/toolbox.ts`): o chat conversa com o servidor MCP dentro do próprio processo (`src/mcp/in-memory.ts`), então validação e tratamento de erro são os mesmos do MCP. A lista é fixa, por nome. Leitura (sempre): `get_summary`, `list_invoices`, `get_invoice`, `get_upcoming`, `get_projection`, `search_entries`, `list_registry`. Escrita (só com `CHAT_ALLOW_WRITES=true`): `create_expense`, `create_income`, `update_expense`, `update_income`, `reserve_for_expense`, `release_reservations`, `create_category`. Chamada fora da lista é recusada sem executar.
+- `09fab6c` — conversa (`conversation.ts`, `history.ts`, `prompt.ts`): no máximo 8 chamadas ao modelo por mensagem do dono, até 60 mensagens por conversa e 4.000 caracteres por mensagem. O histórico vem do navegador a cada envio e é validado; nada é guardado no servidor.
+- `edcb6d9` — adaptador do Claude (`anthropic-model.ts`), serviço (`answer.ts`) e mensagens de falha (`errors.ts`): chave recusada, modelo inexistente, limite de uso, API instável, recusa do modelo, resposta cortada e excesso de passos viram uma frase para o dono. O log traz as ferramentas usadas e o tipo da falha; nunca a conversa, o texto do erro ou a chave.
+- `15d3ae3` — página, ação de servidor (`src/app/actions/chat.ts`, confere a sessão do dono antes de tudo) e componente. Sem a chave, a página mostra "O chat está desligado: a variável ANTHROPIC_API_KEY não foi definida no ambiente." Mensagem que falha volta para a caixa de texto.
+- Verificado com `next start` contra o `finance_test`: `/chat` sem sessão redireciona para `/signin`; com sessão, mostra o aviso de desligado (sem chave), o modo só leitura (chave falsa) e o modo com escrita (`CHAT_ALLOW_WRITES=true`). Com chave falsa, a chamada real à API volta 401 e o dono lê "A chave ANTHROPIC_API_KEY foi recusada pela API.".
+- **Não verificado:** nenhuma conversa foi feita com uma chave válida. O formato do pedido (ferramentas, parâmetro `fallbacks`) é conferido pelos tipos do SDK e por testes com modelo roteirizado, não pela API.
+- 496 testes passando.
+
 **Painel no celular (`d783e4b`)**
 - Abaixo de `md` (768 px), as tabelas de despesas e entradas da fatura viram um cartão por lançamento, com o nome da coluna acima de cada valor (`data-label`). É a mesma marcação da tabela, só com CSS: o menu "Ações" existe uma vez por linha.
 - No cartão, o painel de "Ações" abre dentro do fluxo, em largura total (`Disclosure` com `inlineOnNarrow`); no desktop continua flutuante. Só as ações de lançamento usam a opção.
@@ -219,12 +230,24 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 | Linhas antigas do `LoginThrottle` são apagadas só depois de um login certo | Ataque com muitos e-mails cria linhas até o próximo login do dono; o limite por endereço reduz isso |
 | Mensagem genérica de erro do MCP: "Não foi possível concluir agora. Antes de repetir uma alteração, confira se ela já foi registrada (repetir com o mesmo operationId é seguro)." | Nenhum |
 | Revisão caiu do Codex (sem tokens até 17/11 01:59) para o Antigravity, em modo plano e sandbox | A lista (a)(b)(c) veio depois de uma revisão do Codex trazida pelo dono |
+| Chat: os docs não definiam o escopo. Fiz o mínimo: uma página de conversa em texto, sem streaming, sem histórico salvo, sem Markdown | Se o dono esperava outra coisa (chat flutuante no painel, histórico, voz), é trabalho novo por cima deste |
+| Chat só lê por padrão; escrita atrás de `CHAT_ALLOW_WRITES=true` e limitada ao que se desfaz pelo painel. Pagar, receber, excluir, saldo inicial, ajuste de saldo, dia da fatura, recorrências e parcelamentos ficam fora mesmo com escrita ligada | Com o padrão, o chat não lança despesa ("gastei 50 no mercado" responde para usar o painel). Para liberar mais ferramentas, acrescentar o nome em `CHAT_WRITE_TOOLS` |
+| Com escrita ligada, o modelo grava sem botão de confirmação na tela; só a instrução de confirmar quando faltar dado | Um lançamento errado pode ser criado ou editado; corrige-se pelo painel. Um passo de confirmação na interface seria o próximo reforço |
+| Provedor: Claude (Anthropic), modelo padrão `claude-opus-5-5`, trocável por `CHAT_MODEL` | Cada mensagem é uma chamada paga (US$ 4 por milhão de tokens de entrada e US$ 20 de saída na tabela de 03/11/2026), com até 8 chamadas por mensagem. `CHAT_MODEL=claude-haiku-5-5` barateia, com respostas possivelmente piores |
+| Sem limite diário de gasto no app | O teto é o da conta na Anthropic; convém definir um limite de gasto no console dela |
+| Os dados financeiros consultados e as mensagens vão para a API da Anthropic; a página avisa isso | Se o dono não quiser dados fora do próprio banco, manter o chat desligado (sem a chave) |
+| Laço de ferramentas próprio sobre a Messages API, em vez do Managed Agents da Anthropic: as ferramentas precisam do banco do app e o laço precisa do teto de chamadas | Mais código nosso para manter (cerca de 80 linhas em `conversation.ts`) |
+| O recurso de `fallbacks` da API (se o modelo padrão recusar por segurança, a própria API tenta outro) só é enviado com o modelo padrão | Com outro `CHAT_MODEL`, uma recusa vira a mensagem "O modelo recusou este pedido" |
+| Conversa só no navegador: recarregar a página apaga; o modelo não vê as chamadas de ferramenta de mensagens anteriores, só os textos | Em conversa longa ele pode consultar de novo o que já tinha consultado (mais custo) |
+| `ANTHROPIC_API_KEY=` vazio no `.env` conta como não definida | Nenhum |
 
 ## Pendências
 
 - **`seed:owner` na Neon (depende do dono):** sem o dono cadastrado no banco de produção, o login não funciona. Rodar `npm run seed:owner` apontando para o projeto `controle-financeiro`, com nome, e-mail e senha definidos pelo dono.
 - **Senha do role da Neon (se o dono quiser):** a URL de conexão passou pelo histórico da sessão do agente em 22/11. Para invalidá-la, redefinir a senha do role no console da Neon e atualizar o `.env.neon`.
-- **Variáveis na publicação:** `DATABASE_URL` (pooled), `DIRECT_URL` (direta, sem `-pooler`), `AUTH_SECRET` e `TRUSTED_PROXY_HOPS=1`.
+- **Variáveis na publicação:** `DATABASE_URL` (pooled), `DIRECT_URL` (direta, sem `-pooler`), `AUTH_SECRET` e `TRUSTED_PROXY_HOPS=1`. Para o chat: `ANTHROPIC_API_KEY` e, se quiser, `CHAT_MODEL` e `CHAT_ALLOW_WRITES`.
+- **Chat com chave real (depende do dono):** criar a chave no console da Anthropic, colocar em `ANTHROPIC_API_KEY` e fazer uma conversa de teste (por exemplo "quanto tenho livre?"). É a primeira execução contra a API; se ela recusar o pedido, a tela mostra "A API não aceitou este pedido" e o log traz o status.
+- **Revisão:** os 5 commits do chat (`d94a3ec` a `15d3ae3`) ainda não revisados.
 - **`optionalMoney` (achado baixo do Antigravity):** `src/server/forms/fields.ts:31` troca `amount_too_large` por `invalid_amount` nos campos de valor pago e recebido do painel, e falta o teste. O MCP não é afetado. Correção de uma linha, igual à de `money`.
 - **Sem testes de componentes React:** a lógica está em funções puras testadas; a interface foi conferida manualmente no navegador.
 - **OAuth do MCP (bloqueado no dono):** confirmar a política de OAuth do conector do ChatGPT antes de implementar. Também é preciso decidir onde o app fica publicado (domínio HTTPS), porque o OAuth depende da URL pública.
@@ -233,7 +256,7 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 ## Próxima etapa
 
 1. OAuth do MCP, depois da decisão do dono sobre a política do conector e o domínio.
-2. Chat integrado.
+2. Chat integrado: primeira versão feita. Próximos reforços possíveis: confirmação na tela antes de gravar, streaming da resposta, histórico salvo.
 3. 1.23 (opcional, por último): referência ao financeiro-app.
 
 ## Subir o ambiente local
