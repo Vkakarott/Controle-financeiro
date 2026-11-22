@@ -26,7 +26,7 @@ describe("ChatPanel", () => {
 describe("Transcript", () => {
   it("shows each turn as text, labelled for screen readers, and escapes markup from the model", () => {
     const html = renderToStaticMarkup(
-      <Transcript pending={false} turns={[{ role: "user", text: "quanto tenho?" }, { role: "assistant", text: "<b>R$ 10</b>" }]} />,
+      <Transcript pending={false} turns={[{ role: "user", text: "quanto tenho?" }, { role: "assistant", text: "<b>R$ 10</b>", signature: "s" }]} />,
     );
     expect(html).toContain('<span class="sr-only">Você: </span>quanto tenho?');
     expect(html).toContain('<span class="sr-only">Assistente: </span>&lt;b&gt;R$ 10&lt;/b&gt;');

@@ -3,7 +3,7 @@ import { logger } from "@/server/logger";
 import { CHAT_UNAVAILABLE_MESSAGE, accessMessage, chatAccess, type ChatConfig, type EnabledChatConfig } from "./config";
 import { runChatTurn, type ChatModel, type TurnResult } from "./conversation";
 import { STOP_MESSAGES, apiErrorMessage, errorSummary } from "./errors";
-import { parseHistory, type ChatTurn } from "./history";
+import { parseHistory, signReply, type ChatTurn } from "./history";
 import { chatSystemPrompt } from "./prompt";
 import { signProposal, verifyProposal, type SignedProposal } from "./proposals";
 import { openChatToolbox } from "./toolbox";
@@ -11,14 +11,15 @@ import { USAGE_MESSAGES, admitMessage, recordTokens } from "./usage";
 
 // `proposals` are changes the model asked for. None was written: each one waits for the user to
 // confirm it with its token (confirmProposal).
-export type ChatAnswer = { ok: true; reply: string; proposals: SignedProposal[] } | { ok: false; message: string };
+// `signature` proves, on the next message, that the reply came from this server (see history.ts).
+export type ChatAnswer = { ok: true; reply: string; signature: string; proposals: SignedProposal[] } | { ok: false; message: string };
 
 export interface AnswerDeps extends McpDeps {
   config: ChatConfig;
   /** Builds the model for an enabled chat; tests pass a scripted one. */
   model: (config: EnabledChatConfig) => ChatModel;
   now: () => Date;
-  /** Signs the proposals; the app's AUTH_SECRET. */
+  /** Signs the proposals and the assistant's replies; the app's AUTH_SECRET. */
   secret: string;
 }
 
@@ -40,7 +41,7 @@ async function converse(deps: AnswerDeps, config: EnabledChatConfig, history: Ch
  */
 export async function answerChat(deps: AnswerDeps, input: unknown): Promise<ChatAnswer> {
   if (!deps.config.enabled) return { ok: false, message: CHAT_UNAVAILABLE_MESSAGE };
-  const history = parseHistory(input);
+  const history = parseHistory(deps.secret, deps.db.$userId, input);
   if (!history.ok) return { ok: false, message: history.error.message };
 
   try {
@@ -50,7 +51,7 @@ export async function answerChat(deps: AnswerDeps, input: unknown): Promise<Chat
     logger.info({ status: result.status, toolsUsed: result.toolsUsed }, "chat turn finished");
     if (result.status !== "answered") return { ok: false, message: STOP_MESSAGES[result.reason] };
     const proposals = result.proposals.map((proposal) => signProposal(deps.secret, deps.db.$userId, proposal, deps.now()));
-    return { ok: true, reply: result.reply, proposals };
+    return { ok: true, reply: result.reply, signature: signReply(deps.secret, deps.db.$userId, history.value, result.reply), proposals };
   } catch (error) {
     logger.error(errorSummary(error), "chat turn failed");
     return { ok: false, message: apiErrorMessage(error) };

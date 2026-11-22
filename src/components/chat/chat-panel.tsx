@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent, type KeyboardEvent } from "react";
 import { confirmChatProposal, sendChatMessage } from "@/app/actions/chat";
-import type { ChatTurn } from "@/chat/history";
+import type { ClientTurn } from "@/chat/history";
 import { Notice } from "@/components/panel/notice";
 import { ProposalCard, type ProposalState } from "./proposal-card";
 import { cn } from "@/lib/utils";
@@ -15,7 +15,7 @@ export function scopeNote(allowWrites: boolean): string {
     : "O chat só consulta seus dados. Para lançar, pagar ou editar, use o painel.";
 }
 
-export function Transcript({ turns, pending }: { turns: ChatTurn[]; pending: boolean }) {
+export function Transcript({ turns, pending }: { turns: ClientTurn[]; pending: boolean }) {
   return (
     <ol aria-live="polite" className="flex flex-col gap-2">
       {turns.map((turn, index) => (
@@ -92,7 +92,7 @@ function useProposals() {
 
 // The conversation lives only in this component: leaving the page or reloading starts over.
 function useConversation(onProposals: (proposals: ProposalState[]) => void) {
-  const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const [turns, setTurns] = useState<ClientTurn[]>([]);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -100,16 +100,17 @@ function useConversation(onProposals: (proposals: ProposalState[]) => void) {
   const send = async (): Promise<void> => {
     const text = draft.trim();
     if (pending || text === "") return;
-    const asked: ChatTurn[] = [...turns, { role: "user", text }];
+    const asked: ClientTurn[] = [...turns, { role: "user", text }];
     setTurns(asked);
     setDraft("");
     setError(null);
     setPending(true);
-    const answer = await sendChatMessage(asked).catch(() => FAILED);
+    const answer = await sendChatMessage(JSON.stringify(asked)).catch(() => FAILED);
     setPending(false);
     if (answer.ok) {
       onProposals(answer.proposals.map((proposal) => ({ proposal, status: "waiting" })));
-      return setTurns([...asked, { role: "assistant", text: answer.reply }]);
+      // The signature goes back with the next message: the server only accepts its own replies.
+      return setTurns([...asked, { role: "assistant", text: answer.reply, signature: answer.signature }]);
     }
     // The message was not answered: take it back so the user can fix or resend it.
     setTurns(turns);

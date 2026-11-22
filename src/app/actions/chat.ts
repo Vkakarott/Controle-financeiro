@@ -14,7 +14,8 @@ function depsFor(db: UserDb): AnswerDeps {
   return { db, today, config: chatConfig(env), model: anthropicModel, now: () => new Date(), secret: env.AUTH_SECRET };
 }
 
-// `history` comes from the browser: it is validated inside, never trusted. The model cannot write:
+// `history` is the conversation as a JSON string kept by the browser. It is not trusted: its size,
+// its shape and the signature of every assistant turn are checked inside. The model cannot write:
 // what it asks to change comes back as proposals for confirmChatProposal.
 export async function sendChatMessage(history: unknown): Promise<ChatAnswer> {
   const current = await currentUser();
