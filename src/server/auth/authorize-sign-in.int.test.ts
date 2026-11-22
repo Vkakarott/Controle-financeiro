@@ -102,18 +102,19 @@ describe("authorizeSignIn", () => {
     expect(clientVisibleUser(lockedAddress)).toBe(clientVisibleUser(wrongPassword));
   });
 
-  it("logs why an attempt was refused, without the e-mail or the address", async () => {
+  it("logs a wrong password, malformed input and both locks with the same line and no fields", async () => {
     const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
 
     await fail(ACCOUNT_POLICY.limit + 1, BAD, "2.2.2.2");
     await fail(IP_POLICY.limit + 1, { email: "not-an-email" }, "6.6.6.6");
 
-    // Wrong passwords before the limit log a plain message; only refusals carry fields.
-    const refusals = warn.mock.calls.map(([fields]) => fields).filter((fields) => typeof fields === "object");
-    expect(refusals).toEqual([{ reason: "account_limit" }, { reason: "ip_limit" }]);
-    const logged = JSON.stringify(warn.mock.calls);
-    expect(logged).not.toContain(BAD.email);
-    expect(logged).not.toContain("2.2.2.2");
-    expect(logged).not.toContain("6.6.6.6");
+    expect(warn).toHaveBeenCalledTimes(ACCOUNT_POLICY.limit + 1 + IP_POLICY.limit + 1);
+    for (const call of warn.mock.calls) expect(call).toEqual(["Sign-in refused"]);
+  });
+
+  it("logs nothing for a successful sign-in", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    await authorizeSignIn(prisma, GOOD, "1.1.1.1", NOW);
+    expect(warn).not.toHaveBeenCalled();
   });
 });

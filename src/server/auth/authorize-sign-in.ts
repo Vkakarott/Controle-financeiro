@@ -19,26 +19,26 @@ function accountKey(input: unknown): string | null {
   return email.success ? `account:${email.data}` : null;
 }
 
-type RefusalReason = "ip_limit" | "account_limit";
-
 // Counts the attempt for the address and, if the e-mail is well formed, for the account. A locked
 // address does not count against the account, so one client cannot lock the owner out faster.
-async function refusal(
-  db: PrismaClient,
-  ipKey: string,
-  account: string | null,
-  now: Date,
-): Promise<RefusalReason | null> {
-  if (!(await registerAttempt(db, ipKey, IP_POLICY, now)).allowed) return "ip_limit";
-  if (account && !(await registerAttempt(db, account, ACCOUNT_POLICY, now)).allowed) return "account_limit";
-  return null;
+async function admit(db: PrismaClient, ipKey: string, account: string | null, now: Date): Promise<boolean> {
+  if (!(await registerAttempt(db, ipKey, IP_POLICY, now)).allowed) return false;
+  if (account && !(await registerAttempt(db, account, ACCOUNT_POLICY, now)).allowed) return false;
+  return true;
+}
+
+// The one log line for every refused attempt. It carries no fields on purpose: saying whether it was
+// a wrong password or a limit would let the log tell apart what the response does not.
+function refuse(status: "invalid" | "throttled"): SignInOutcome {
+  logger.warn("Sign-in refused");
+  return { status };
 }
 
 /**
  * Sign-in with attempt limits per address and per account. A successful one clears both counters.
  * A throttled attempt still looks the user up and compares the password, then throws the result
  * away: it costs the same as a wrong password, so response time does not reveal that a limit was
- * hit. Why an attempt was refused goes only to the log, without the e-mail or the address.
+ * hit. Every refusal writes the same log line.
  */
 export async function authorizeSignIn(
   db: PrismaClient,
@@ -48,14 +48,11 @@ export async function authorizeSignIn(
 ): Promise<SignInOutcome> {
   const ipKey = `ip:${ip}`;
   const account = accountKey(credentials);
-  const reason = await refusal(db, ipKey, account, now);
-  // Runs before looking at `reason` on purpose: see the note on timing above.
+  const admitted = await admit(db, ipKey, account, now);
+  // Runs before looking at `admitted` on purpose: see the note on timing above.
   const user = await verifyCredentials(db, credentials);
-  if (reason) {
-    logger.warn({ reason }, "Sign-in attempt refused by the attempt limit");
-    return { status: "throttled" };
-  }
-  if (!user) return { status: "invalid" };
+  if (!admitted) return refuse("throttled");
+  if (!user) return refuse("invalid");
 
   await clearAttempts(db, account ? [ipKey, account] : [ipKey]);
   await pruneStaleAttempts(db, now);

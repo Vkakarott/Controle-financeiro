@@ -1,7 +1,6 @@
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import type { PrismaClient } from "@/generated/prisma/client";
-import { logger } from "@/server/logger";
 
 export interface AuthenticatedUser {
   id: string;
@@ -31,9 +30,6 @@ export async function verifyCredentials(
   const user = await prisma.user.findUnique({ where: { email } });
   const passwordMatches = await bcrypt.compare(password, user?.password ?? UNKNOWN_USER_HASH);
 
-  if (!user || !passwordMatches) {
-    logger.warn("Failed sign-in attempt");
-    return null;
-  }
+  if (!user || !passwordMatches) return null;
   return { id: user.id, name: user.name, email: user.email };
 }
