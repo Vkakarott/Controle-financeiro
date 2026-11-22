@@ -20,6 +20,11 @@ const envSchema = z.object({
   CHAT_ALLOWED_EMAILS: z
     .preprocess(blankAsUnset, z.string().default(""))
     .transform((list) => list.split(",").map((email) => email.trim().toLowerCase()).filter((email) => email !== "")),
+  // Spending limits per account. Every message is a paid API call, so the defaults are low.
+  CHAT_MESSAGES_PER_HOUR: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(1000).default(20)),
+  CHAT_TOKENS_PER_DAY: z.preprocess(blankAsUnset, z.coerce.number().int().min(1000).max(100_000_000).default(150_000)),
+  // Ceiling for one model answer (it includes the model's reasoning).
+  CHAT_MAX_OUTPUT_TOKENS: z.preprocess(blankAsUnset, z.coerce.number().int().min(256).max(16_000).default(2000)),
   CHAT_MODEL: z.preprocess(blankAsUnset, z.string().trim().default(DEFAULT_CHAT_MODEL)),
   // Off: the chat only reads. On: it may also create and edit entries (never pay, receive or delete).
   CHAT_ALLOW_WRITES: z.preprocess(blankAsUnset, z.enum(["true", "false"]).default("false")).transform((value) => value === "true"),

@@ -26,6 +26,7 @@ model User {
   balanceAdjustments BalanceAdjustment[]
   ledgerEvents       LedgerEvent[]
   accessTokens       AccessToken[]
+  chatUsage          ChatUsage[]
 }
 
 // Every model below with `userId` belongs to one user. Read and write them only through
@@ -280,4 +281,17 @@ model LoginThrottle {
   attempts    Int
   windowStart DateTime
   lockedUntil DateTime?
+}
+
+// How much of the chat a user has used in one period: an hour ("h:2026-11-22T18") or a day
+// ("d:2026-11-22"), both in UTC. Counted with atomic upserts. See src/chat/usage.ts.
+model ChatUsage {
+  userId   String @default("")
+  period   String
+  messages Int    @default(0)
+  tokens   Int    @default(0)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@id([userId, period])
 }

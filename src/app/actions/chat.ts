@@ -14,7 +14,7 @@ export async function sendChatMessage(history: unknown): Promise<ChatAnswer> {
   if (!current) return { ok: false, message: SIGNED_OUT_MESSAGE };
 
   const config = chatConfig(getEnv());
-  const answer = await answerUser(current.user, { db: current.db, today, config, model: anthropicModel }, history);
+  const answer = await answerUser(current.user, { db: current.db, today, config, model: anthropicModel, now: () => new Date() }, history);
   // The chat may have created or edited entries; the panel must not show stale numbers.
   if (config.enabled && config.allowWrites) revalidatePath("/", "layout");
   return answer;

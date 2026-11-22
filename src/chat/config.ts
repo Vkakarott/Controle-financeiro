@@ -1,8 +1,9 @@
 import type { Env } from "@/server/env";
+import type { UsageLimits } from "./usage";
 
 export type ChatConfig =
   | { enabled: false }
-  | { enabled: true; apiKey: string; model: string; allowWrites: boolean; allowedEmails: string[] };
+  | { enabled: true; apiKey: string; model: string; allowWrites: boolean; allowedEmails: string[]; limits: UsageLimits; maxOutputTokens: number };
 
 export type EnabledChatConfig = Extract<ChatConfig, { enabled: true }>;
 
@@ -12,7 +13,10 @@ export const CHAT_UNAVAILABLE_MESSAGE =
 
 export const CHAT_NOT_ALLOWED_MESSAGE = "O chat não está liberado para a sua conta.";
 
-type ChatEnv = Pick<Env, "ANTHROPIC_API_KEY" | "CHAT_MODEL" | "CHAT_ALLOW_WRITES" | "CHAT_ALLOWED_EMAILS">;
+type ChatEnv = Pick<
+  Env,
+  "ANTHROPIC_API_KEY" | "CHAT_MODEL" | "CHAT_ALLOW_WRITES" | "CHAT_ALLOWED_EMAILS" | "CHAT_MESSAGES_PER_HOUR" | "CHAT_TOKENS_PER_DAY" | "CHAT_MAX_OUTPUT_TOKENS"
+>;
 
 export function chatConfig(env: ChatEnv): ChatConfig {
   if (!env.ANTHROPIC_API_KEY) return { enabled: false };
@@ -22,6 +26,8 @@ export function chatConfig(env: ChatEnv): ChatConfig {
     model: env.CHAT_MODEL,
     allowWrites: env.CHAT_ALLOW_WRITES,
     allowedEmails: env.CHAT_ALLOWED_EMAILS,
+    limits: { messagesPerHour: env.CHAT_MESSAGES_PER_HOUR, tokensPerDay: env.CHAT_TOKENS_PER_DAY },
+    maxOutputTokens: env.CHAT_MAX_OUTPUT_TOKENS,
   };
 }
 

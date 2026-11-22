@@ -6,15 +6,25 @@ import { SIGNED_OUT_MESSAGE, answerChat, answerUser, type AnswerDeps } from "./a
 import { CHAT_NOT_ALLOWED_MESSAGE, CHAT_UNAVAILABLE_MESSAGE, type ChatConfig, type EnabledChatConfig } from "./config";
 import type { ChatModel } from "./conversation";
 import { STOP_MESSAGES } from "./errors";
-import { reply, scriptedModel, text, toolUse } from "./testing";
+import { costing, reply, scriptedModel, text, toolUse } from "./testing";
+import { USAGE_MESSAGES, tokensToday } from "./usage";
 
 const root = createTestPrisma();
 const prisma = testUserDb(root);
 const ALLOWED = { email: "dono@example.com" };
-const ENABLED: EnabledChatConfig = { enabled: true, apiKey: "sk-ant-test-key", model: "claude-opus-5-5", allowWrites: false, allowedEmails: [ALLOWED.email] };
+const NOW = new Date("2026-11-20T15:00:00.000Z");
+const ENABLED: EnabledChatConfig = {
+  enabled: true,
+  apiKey: "sk-ant-test-key",
+  model: "claude-opus-5-5",
+  allowWrites: false,
+  allowedEmails: [ALLOWED.email],
+  limits: { messagesPerHour: 3, tokensPerDay: 1000 },
+  maxOutputTokens: 2000,
+};
 const ASK = [{ role: "user", text: "Mercado existe?" }];
 
-const depsWith = (model: ChatModel, config: ChatConfig = ENABLED): AnswerDeps => ({ db: prisma, today: () => "2026-11-20", config, model: () => model });
+const depsWith = (model: ChatModel, config: ChatConfig = ENABLED): AnswerDeps => ({ db: prisma, today: () => "2026-11-20", config, model: () => model, now: () => NOW });
 
 beforeEach(async () => {
   await resetWithUser(root);
@@ -94,6 +104,48 @@ describe("answerChat", () => {
     await answerChat(depsWith(model), ASK);
 
     expect(info.mock.calls).toEqual([[{ status: "answered", toolsUsed: ["list_registry"] }, "chat turn finished"]]);
+  });
+});
+
+describe("spending limits", () => {
+  const answering = () => scriptedModel(costing(100, reply("end_turn", text("oi"))));
+
+  it("refuses the message after the hourly limit without calling the model", async () => {
+    const model = answering();
+    for (let i = 0; i < ENABLED.limits.messagesPerHour; i++) expect(await answerChat(depsWith(model), ASK)).toEqual({ ok: true, reply: "oi" });
+
+    expect(await answerChat(depsWith(model), ASK)).toEqual({ ok: false, message: USAGE_MESSAGES.too_many_messages });
+    expect(model.requests).toHaveLength(ENABLED.limits.messagesPerHour);
+  });
+
+  it("adds up the tokens of every model call and refuses the next message once the day is spent", async () => {
+    const model = scriptedModel(costing(600, reply("tool_use", toolUse("t1", "list_registry"))), costing(500, reply("end_turn", text("Pronto."))));
+
+    expect(await answerChat(depsWith(model), ASK)).toEqual({ ok: true, reply: "Pronto." });
+    expect(await tokensToday(prisma, NOW)).toBe(1100);
+    expect(await answerChat(depsWith(model), ASK)).toEqual({ ok: false, message: USAGE_MESSAGES.out_of_tokens });
+    expect(model.requests).toHaveLength(2);
+  });
+
+  it("stops asking the model in the middle of a message when the day runs out", async () => {
+    const model = scriptedModel(costing(1000, reply("tool_use", toolUse("t1", "list_registry"))), costing(10, reply("end_turn", text("Pronto."))));
+
+    expect(await answerChat(depsWith(model), ASK)).toEqual({ ok: false, message: STOP_MESSAGES.out_of_tokens });
+    expect(model.requests).toHaveLength(1);
+  });
+
+  it("does not count a message refused for an invalid history", async () => {
+    await answerChat(depsWith(answering()), [{ role: "assistant", text: "oi" }]);
+    expect(await prisma.chatUsage.count()).toBe(0);
+  });
+
+  it("limits each user apart", async () => {
+    await createTestUser(root, "other-user");
+    const model = answering();
+    for (let i = 0; i <= ENABLED.limits.messagesPerHour; i++) await answerChat(depsWith(model), ASK);
+
+    const asOther: AnswerDeps = { ...depsWith(model), db: testUserDb(root, "other-user") };
+    expect(await answerChat(asOther, ASK)).toEqual({ ok: true, reply: "oi" });
   });
 });
 

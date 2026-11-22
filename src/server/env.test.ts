@@ -42,6 +42,20 @@ describe("parseEnv", () => {
     expect(env.ANTHROPIC_API_KEY).toBeUndefined();
     expect(env.CHAT_MODEL).toBe("claude-opus-5-5");
     expect(env.CHAT_ALLOW_WRITES).toBe(false);
+    expect(env.CHAT_ALLOWED_EMAILS).toEqual([]);
+  });
+
+  it("has conservative chat spending limits by default and reads other ones", () => {
+    expect(parseEnv(valid)).toMatchObject({ CHAT_MESSAGES_PER_HOUR: 20, CHAT_TOKENS_PER_DAY: 150_000, CHAT_MAX_OUTPUT_TOKENS: 2000 });
+    expect(parseEnv({ ...valid, CHAT_MESSAGES_PER_HOUR: "5", CHAT_TOKENS_PER_DAY: "50000", CHAT_MAX_OUTPUT_TOKENS: "1000", CHAT_ALLOWED_EMAILS: " A@x.com, b@x.com ,," })).toMatchObject({
+      CHAT_MESSAGES_PER_HOUR: 5,
+      CHAT_TOKENS_PER_DAY: 50_000,
+      CHAT_MAX_OUTPUT_TOKENS: 1000,
+      CHAT_ALLOWED_EMAILS: ["a@x.com", "b@x.com"],
+    });
+    for (const bad of [{ CHAT_MESSAGES_PER_HOUR: "0" }, { CHAT_TOKENS_PER_DAY: "abc" }, { CHAT_MAX_OUTPUT_TOKENS: "100000" }]) {
+      expect(() => parseEnv({ ...valid, ...bad })).toThrow(/CHAT_/);
+    }
   });
 
   it("reads the chat settings", () => {

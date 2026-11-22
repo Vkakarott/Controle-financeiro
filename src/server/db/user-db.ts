@@ -14,6 +14,7 @@ export const USER_MODELS = [
   "BalanceAdjustment",
   "LedgerEvent",
   "AccessToken",
+  "ChatUsage",
 ] as const;
 
 const SCOPED = new Set<string>(USER_MODELS);

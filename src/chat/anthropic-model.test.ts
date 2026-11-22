@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildParams } from "./anthropic-model";
+import { CLIENT_OPTIONS, buildParams } from "./anthropic-model";
 import type { ModelRequest } from "./conversation";
 
 const REQUEST: ModelRequest = {
@@ -9,18 +9,27 @@ const REQUEST: ModelRequest = {
 };
 
 describe("buildParams", () => {
-  it("sends the model, the prompt, the tools and the messages with a token ceiling", () => {
-    expect(buildParams("claude-haiku-5-5", REQUEST)).toEqual({
+  it("sends the model, the prompt, the tools and the messages with the configured answer ceiling", () => {
+    expect(buildParams({ model: "claude-haiku-5-5", maxOutputTokens: 2000 }, REQUEST)).toEqual({
       model: "claude-haiku-5-5",
-      max_tokens: 16000,
+      max_tokens: 2000,
       system: "sistema",
       tools: REQUEST.tools,
       messages: REQUEST.messages,
     });
   });
 
-  it("opts into the server-side refusal fallback only on the default model", () => {
-    expect(buildParams("claude-opus-5-5", REQUEST)).toMatchObject({ betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" });
-    expect(buildParams("claude-haiku-5-5", REQUEST)).not.toHaveProperty("fallbacks");
+  it("adds the refusal fallback and low effort only on the default model", () => {
+    const params = buildParams({ model: "claude-opus-5-5", maxOutputTokens: 2000 }, REQUEST);
+    expect(params).toMatchObject({ betas: ["server-side-fallback-2026-07-01"], fallbacks: "default", output_config: { effort: "low" }, max_tokens: 2000 });
+    const other = buildParams({ model: "claude-haiku-5-5", maxOutputTokens: 2000 }, REQUEST);
+    expect(other).not.toHaveProperty("fallbacks");
+    expect(other).not.toHaveProperty("output_config");
+  });
+});
+
+describe("client options", () => {
+  it("never retries a failed call", () => {
+    expect(CLIENT_OPTIONS.maxRetries).toBe(0);
   });
 });
