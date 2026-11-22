@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { logger } from "@/server/logger";
+import { UNKNOWN_CLIENT, warnUnknownAddress } from "./client-ip";
 import { registerAttempt, type ThrottlePolicy } from "./login-throttle";
 import { emailSchema } from "./verify-credentials";
 
@@ -15,6 +16,10 @@ const HOUR = 60 * 60 * 1000;
 // Separate keys from the sign-in limits, so signing up never locks anybody's sign-in.
 export const SIGN_UP_IP_POLICY: ThrottlePolicy = { limit: 5, windowMs: HOUR, lockMs: HOUR };
 export const SIGN_UP_ACCOUNT_POLICY: ThrottlePolicy = { limit: 3, windowMs: HOUR, lockMs: HOUR };
+// Every visitor without a known address shares one counter. It cannot be as strict as a real
+// address (five sign-ups would close the door to everybody), nor absent (accounts could be created
+// without bound), so it is a much higher ceiling for all of them together.
+export const SIGN_UP_UNKNOWN_ADDRESS_POLICY: ThrottlePolicy = { limit: 100, windowMs: HOUR, lockMs: HOUR };
 
 const signUpSchema = z.object({
   name: z.string().trim().min(1, "Informe seu nome.").max(100, "O nome pode ter até 100 caracteres."),
@@ -39,7 +44,9 @@ function invalid(error: z.ZodError): SignUpOutcome {
 
 // Both counters always count, so an attempt costs the same whichever one refuses it.
 async function admitted(db: PrismaClient, ip: string, email: string, now: Date): Promise<boolean> {
-  const byAddress = await registerAttempt(db, `signup-ip:${ip}`, SIGN_UP_IP_POLICY, now);
+  const unknown = ip === UNKNOWN_CLIENT;
+  if (unknown) warnUnknownAddress(logger);
+  const byAddress = await registerAttempt(db, `signup-ip:${ip}`, unknown ? SIGN_UP_UNKNOWN_ADDRESS_POLICY : SIGN_UP_IP_POLICY, now);
   const byAccount = await registerAttempt(db, `signup-account:${email}`, SIGN_UP_ACCOUNT_POLICY, now);
   return byAddress.allowed && byAccount.allowed;
 }

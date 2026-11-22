@@ -5,7 +5,8 @@ import { loadPanel } from "@/server/panel";
 import { createCategory } from "@/server/services/categories";
 import { createTestPrisma, resetDatabase, testUserDb } from "@/server/testing/db";
 import { authorizeSignIn } from "./authorize-sign-in";
-import { SIGN_UP_ACCOUNT_POLICY, SIGN_UP_IP_POLICY, signUp } from "./sign-up";
+import { UNKNOWN_CLIENT } from "./client-ip";
+import { SIGN_UP_ACCOUNT_POLICY, SIGN_UP_IP_POLICY, SIGN_UP_UNKNOWN_ADDRESS_POLICY, signUp } from "./sign-up";
 
 const prisma = createTestPrisma();
 const NOW = new Date("2026-11-22T12:00:00.000Z");
@@ -91,6 +92,22 @@ describe("signUp", () => {
     expect(await signUp(prisma, { ...ANA, email: "elsewhere@example.com" }, "7.7.7.7", NOW)).toEqual(ACCEPTED);
     expect(await prisma.user.count({ where: { email: "elsewhere@example.com" } })).toBe(1);
   }, SLOW);
+
+  it("does not close sign-up to everybody after a handful of requests from unknown addresses", async () => {
+    for (let i = 0; i <= SIGN_UP_IP_POLICY.limit; i++) await signUp(prisma, { ...ANA, email: `user${i}@example.com` }, UNKNOWN_CLIENT, NOW);
+
+    expect(await prisma.user.count()).toBe(SIGN_UP_IP_POLICY.limit + 1);
+    const shared = await prisma.loginThrottle.findUniqueOrThrow({ where: { key: "signup-ip:unknown" } });
+    expect(shared).toMatchObject({ attempts: SIGN_UP_IP_POLICY.limit + 1, lockedUntil: null });
+    expect(SIGN_UP_UNKNOWN_ADDRESS_POLICY.limit).toBeGreaterThanOrEqual(20 * SIGN_UP_IP_POLICY.limit);
+  }, SLOW);
+
+  it("still has a ceiling for unknown addresses all together", async () => {
+    await prisma.loginThrottle.create({ data: { key: "signup-ip:unknown", attempts: SIGN_UP_UNKNOWN_ADDRESS_POLICY.limit, windowStart: NOW } });
+
+    expect(await signUp(prisma, ANA, UNKNOWN_CLIENT, NOW)).toEqual(ACCEPTED);
+    expect(await prisma.user.count()).toBe(0);
+  });
 
   it("limits the attempts for one e-mail across addresses", async () => {
     await prisma.user.create({ data: { name: "Ana", email: "ana@example.com", password: "existing-hash" } });

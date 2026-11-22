@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { createTestPrisma, resetDatabase } from "@/server/testing/db";
 import { logger } from "@/server/logger";
 import { authorizeSignIn, clientVisibleUser } from "./authorize-sign-in";
+import { UNKNOWN_CLIENT, resetUnknownAddressWarning } from "./client-ip";
 import { ACCOUNT_POLICY, IP_POLICY } from "./login-throttle";
 
 const prisma = createTestPrisma();
@@ -116,5 +117,37 @@ describe("authorizeSignIn", () => {
     const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
     await authorizeSignIn(prisma, GOOD, "1.1.1.1", NOW);
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  describe("with an unknown address (no trusted proxy)", () => {
+    beforeEach(() => resetUnknownAddressWarning());
+
+    it("never locks everybody out: any number of failures from unknown addresses leaves other accounts free to sign in", async () => {
+      await fail(IP_POLICY.limit + 5, { email: "not-an-email" }, UNKNOWN_CLIENT);
+      for (let i = 0; i < 3; i++) await fail(1, { email: `x${i}@example.com`, password: "p" }, UNKNOWN_CLIENT);
+
+      expect(await authorizeSignIn(prisma, GOOD, UNKNOWN_CLIENT, NOW)).toMatchObject({ status: "ok" });
+      expect(await prisma.loginThrottle.count({ where: { key: { startsWith: "ip:" } } })).toBe(0);
+    });
+
+    it("still locks the account that is being guessed", async () => {
+      await fail(ACCOUNT_POLICY.limit, BAD, UNKNOWN_CLIENT);
+      expect(await authorizeSignIn(prisma, GOOD, UNKNOWN_CLIENT, NOW)).toEqual({ status: "throttled" });
+    });
+
+    it("clears the account counter after a successful sign-in", async () => {
+      await fail(ACCOUNT_POLICY.limit - 1, BAD, UNKNOWN_CLIENT);
+      await authorizeSignIn(prisma, GOOD, UNKNOWN_CLIENT, NOW);
+      expect(await prisma.loginThrottle.count()).toBe(0);
+    });
+
+    it("says so in the log once, with nothing about the request", async () => {
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+      await authorizeSignIn(prisma, GOOD, UNKNOWN_CLIENT, NOW);
+      await authorizeSignIn(prisma, GOOD, UNKNOWN_CLIENT, NOW);
+      await authorizeSignIn(prisma, GOOD, "1.1.1.1", NOW);
+
+      expect(warn.mock.calls).toEqual([["Client address unknown: per-address limits are relaxed. Behind a proxy, set TRUSTED_PROXY_HOPS."]]);
+    });
   });
 });

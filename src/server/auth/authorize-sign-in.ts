@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 import { logger } from "@/server/logger";
+import { UNKNOWN_CLIENT, warnUnknownAddress } from "./client-ip";
 import {
   ACCOUNT_POLICY,
   IP_POLICY,
@@ -19,10 +20,19 @@ function accountKey(input: unknown): string | null {
   return email.success ? `account:${email.data}` : null;
 }
 
-// Counts the attempt for the address and, if the e-mail is well formed, for the account. A locked
-// address does not count against the account, so one client cannot lock the owner out faster.
-async function admit(db: PrismaClient, ipKey: string, account: string | null, now: Date): Promise<boolean> {
-  if (!(await registerAttempt(db, ipKey, IP_POLICY, now)).allowed) return false;
+// An unknown address is shared by every visitor, so counting it would let one person lock everybody
+// out; it gets no per-address limit, only the per-account one.
+function addressKey(ip: string): string | null {
+  if (ip !== UNKNOWN_CLIENT) return `ip:${ip}`;
+  warnUnknownAddress(logger);
+  return null;
+}
+
+// Counts the attempt for the address (when known) and, if the e-mail is well formed, for the
+// account. A locked address does not count against the account, so one client cannot lock a user
+// out faster.
+async function admit(db: PrismaClient, ipKey: string | null, account: string | null, now: Date): Promise<boolean> {
+  if (ipKey && !(await registerAttempt(db, ipKey, IP_POLICY, now)).allowed) return false;
   if (account && !(await registerAttempt(db, account, ACCOUNT_POLICY, now)).allowed) return false;
   return true;
 }
@@ -35,7 +45,8 @@ function refuse(status: "invalid" | "throttled"): SignInOutcome {
 }
 
 /**
- * Sign-in with attempt limits per address and per account. A successful one clears both counters.
+ * Sign-in with attempt limits per address and per account (per account only when the address is
+ * unknown). A successful one clears both counters.
  * A throttled attempt still looks the user up and compares the password, then throws the result
  * away: it costs the same as a wrong password, so response time does not reveal that a limit was
  * hit. Every refusal writes the same log line.
@@ -46,7 +57,7 @@ export async function authorizeSignIn(
   ip: string,
   now: Date,
 ): Promise<SignInOutcome> {
-  const ipKey = `ip:${ip}`;
+  const ipKey = addressKey(ip);
   const account = accountKey(credentials);
   const admitted = await admit(db, ipKey, account, now);
   // Runs before looking at `admitted` on purpose: see the note on timing above.
@@ -54,7 +65,7 @@ export async function authorizeSignIn(
   if (!admitted) return refuse("throttled");
   if (!user) return refuse("invalid");
 
-  await clearAttempts(db, account ? [ipKey, account] : [ipKey]);
+  await clearAttempts(db, [ipKey, account].filter((key) => key !== null));
   await pruneStaleAttempts(db, now);
   return { status: "ok", user };
 }
