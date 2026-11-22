@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { UserDb } from "@/server/db/user-db";
+import { logger } from "@/server/logger";
 import type { ChatModel, ModelRequest } from "./conversation";
 import { reserveTokens, settleTokens } from "./usage";
 
@@ -20,14 +21,19 @@ export function tokensOf(reply: Reply): number {
   return usage.input_tokens + usage.output_tokens + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0);
 }
 
+// Tokens the API adds around the request that are not in its bytes (message framing, the hidden
+// instructions that come with tool use).
+export const FRAMING_ALLOWANCE = 1000;
+
 /**
- * The most one call can cost, known before making it: the whole answer ceiling, plus the input
- * counted generously (one token for every two characters of the request; real text takes three or
- * more characters per token).
+ * An upper bound for what one call can cost, known before making it:
+ * - input: one token per UTF-8 byte of the whole request (a token is never shorter than one byte,
+ *   whatever the script or emoji), plus the framing allowance;
+ * - output: the whole answer ceiling.
+ * It is deliberately far above the usual cost; the difference is given back when the call ends.
  */
 export function reservationFor(request: ModelRequest, maxOutputTokens: number): number {
-  const input = JSON.stringify([request.system, request.tools, request.messages]).length;
-  return Math.ceil(input / 2) + maxOutputTokens;
+  return Buffer.byteLength(JSON.stringify([request.system, request.tools, request.messages]), "utf8") + FRAMING_ALLOWANCE + maxOutputTokens;
 }
 
 // An HTTP error answer means the API refused the request and generated nothing. Anything else (a
@@ -55,7 +61,11 @@ export function meteredModel(model: ChatModel, budget: Budget): ChatModel {
       try {
         const reply = await model.respond(request);
         callsMade += 1;
-        await settleTokens(budget.db, reserved, tokensOf(reply), reservedAt);
+        const actual = tokensOf(reply);
+        // Should not happen (the reservation is an upper bound). If it does, the excess is recorded
+        // in full and the log says so; see settleTokens for what that means for the limit.
+        if (actual > reserved) logger.warn({ excess: actual - reserved }, "chat call cost more than its reservation");
+        await settleTokens(budget.db, reserved, actual, reservedAt);
         return reply;
       } catch (error) {
         if (refusedByApi(error)) await settleTokens(budget.db, reserved, 0, reservedAt);

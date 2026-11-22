@@ -73,9 +73,14 @@ export async function reserveTokens(db: UserDb, amount: number, limit: number, n
 }
 
 /**
- * Replaces a reservation with what the call really cost: the difference goes back to the user's
- * day (or is added, if the call cost more than was set aside). `reservedAt` is the moment of the
+ * Replaces a reservation with what the call really cost. `reservedAt` is the moment of the
  * reservation, so the correction lands on the same day.
+ *
+ * The guarantee for the daily limit: a call only starts with its reservation inside the limit, so
+ * the day's total exceeds the limit only if a call costs more than it reserved, and then by exactly
+ * that call's excess (one excess per call that was already running; with one message at a time,
+ * one). The excess is recorded in full, never clamped away, so from then on every reservation and
+ * every new message is refused until the next day.
  */
 export async function settleTokens(db: UserDb, reserved: number, actual: number, reservedAt: Date): Promise<void> {
   const delta = Math.round(actual) - Math.max(0, Math.ceil(reserved));
