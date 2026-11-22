@@ -16,8 +16,29 @@ export interface ChatModel {
   respond(request: ModelRequest): Promise<Reply>;
 }
 
-// One owner message may cost at most this many model calls, however many tools the model asks for.
+// One message may cost at most this many model calls, however many tools the model asks for.
 export const MAX_MODEL_CALLS = 8;
+// And at most this many tools actually run for one message; the rest are refused, not run.
+export const MAX_TOOL_CALLS = 12;
+// Of those, at most this many may change data.
+export const MAX_WRITES_PER_MESSAGE = 2;
+
+export const TOOL_LIMIT_MESSAGE = "Limite de ferramentas por mensagem atingido: esta chamada não foi executada. Responda com o que já tem.";
+export const WRITE_LIMIT_MESSAGE = "Limite de alterações por mensagem atingido: esta alteração não foi feita. Diga ao usuário para pedir de novo em outra mensagem.";
+
+interface Budget {
+  calls: number;
+  writes: number;
+}
+
+// Why a requested tool must not run, or null when it may. Counts the call when it may.
+function overBudget(toolbox: ChatToolbox, name: string, budget: Budget): string | null {
+  if (budget.calls >= MAX_TOOL_CALLS) return TOOL_LIMIT_MESSAGE;
+  if (toolbox.isWrite(name) && budget.writes >= MAX_WRITES_PER_MESSAGE) return WRITE_LIMIT_MESSAGE;
+  budget.calls += 1;
+  if (toolbox.isWrite(name)) budget.writes += 1;
+  return null;
+}
 
 export type StopReason = "refusal" | "cut_off" | "too_many_steps" | "no_answer";
 
@@ -38,32 +59,45 @@ function finish(reply: Reply, toolsUsed: string[]): TurnResult {
   return text ? { status: "answered", reply: text, toolsUsed } : { status: "stopped", reason: "no_answer", toolsUsed };
 }
 
-// Runs every tool the model asked for and answers them all in one message, as the API expects.
-async function runTools(toolbox: ChatToolbox, reply: Reply, toolsUsed: string[]): Promise<Anthropic.Beta.BetaToolResultBlockParam[]> {
+interface Progress {
+  budget: Budget;
+  toolsUsed: string[];
+}
+
+async function runTool(toolbox: ChatToolbox, block: Anthropic.Beta.BetaToolUseBlock, progress: Progress): Promise<Anthropic.Beta.BetaToolResultBlockParam> {
+  const refused = overBudget(toolbox, block.name, progress.budget);
+  if (refused) return { type: "tool_result", tool_use_id: block.id, content: refused, is_error: true };
+
+  const outcome = await toolbox.call(block.name, block.input);
+  progress.toolsUsed.push(block.name);
+  return { type: "tool_result", tool_use_id: block.id, content: outcome.text, is_error: outcome.isError };
+}
+
+// Answers every tool the model asked for in one message, as the API expects. A tool beyond the
+// limits gets an error answer and does not run.
+async function runTools(toolbox: ChatToolbox, reply: Reply, progress: Progress): Promise<Anthropic.Beta.BetaToolResultBlockParam[]> {
   const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
   for (const block of reply.content) {
-    if (block.type !== "tool_use") continue;
-    const outcome = await toolbox.call(block.name, block.input);
-    toolsUsed.push(block.name);
-    results.push({ type: "tool_result", tool_use_id: block.id, content: outcome.text, is_error: outcome.isError });
+    if (block.type === "tool_use") results.push(await runTool(toolbox, block, progress));
   }
   return results;
 }
 
 /**
- * Answers the owner's last message: asks the model, runs the tools it requests and feeds the
+ * Answers the user's last message: asks the model, runs the tools it requests and feeds the
  * results back, until it answers in text or the call limit is reached.
  */
 export async function runChatTurn(model: ChatModel, toolbox: ChatToolbox, system: string, history: ChatTurn[]): Promise<TurnResult> {
   const messages = history.map(toMessage);
-  const toolsUsed: string[] = [];
+  const progress: Progress = { budget: { calls: 0, writes: 0 }, toolsUsed: [] };
+  const { toolsUsed } = progress;
 
   for (let call = 0; call < MAX_MODEL_CALLS; call++) {
     const reply = await model.respond({ system, tools: toolbox.definitions, messages });
     if (reply.stop_reason !== "tool_use") return finish(reply, toolsUsed);
 
     messages.push({ role: "assistant", content: reply.content });
-    messages.push({ role: "user", content: await runTools(toolbox, reply, toolsUsed) });
+    messages.push({ role: "user", content: await runTools(toolbox, reply, progress) });
   }
   return { status: "stopped", reason: "too_many_steps", toolsUsed };
 }

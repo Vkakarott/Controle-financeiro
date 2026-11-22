@@ -19,6 +19,8 @@ export interface ToolOutcome {
 
 export interface ChatToolbox {
   definitions: Anthropic.Beta.BetaTool[];
+  /** Whether the tool changes data (as opposed to only reading it). */
+  isWrite(name: string): boolean;
   call(name: string, input: unknown): Promise<ToolOutcome>;
   close(): Promise<void>;
 }
@@ -41,6 +43,7 @@ export async function openChatToolbox(deps: McpDeps, allowWrites: boolean): Prom
 
   return {
     definitions,
+    isWrite: (name) => CHAT_WRITE_TOOLS.includes(name),
     async call(name, input) {
       // The model only sees `definitions`, but its output is not trusted to stay inside them.
       if (!offered.has(name) || !isArguments(input)) return { text: TOOL_NOT_OFFERED_MESSAGE, isError: true };

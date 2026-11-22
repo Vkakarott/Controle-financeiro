@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_MODEL_CALLS, runChatTurn } from "./conversation";
+import { MAX_MODEL_CALLS, MAX_TOOL_CALLS, MAX_WRITES_PER_MESSAGE, TOOL_LIMIT_MESSAGE, WRITE_LIMIT_MESSAGE, runChatTurn } from "./conversation";
 import type { ChatTurn } from "./history";
 import { reply, scriptedModel, text, toolUse } from "./testing";
 import type { ChatToolbox, ToolOutcome } from "./toolbox";
@@ -11,6 +11,7 @@ function fakeToolbox(outcomes: Record<string, ToolOutcome> = {}): ChatToolbox & 
   return {
     calls,
     definitions: [{ name: "get_summary", description: "Resumo", input_schema: { type: "object" } }],
+    isWrite: (name) => name.startsWith("create_"),
     async call(name, input) {
       calls.push({ name, input });
       return outcomes[name] ?? { text: `resultado de ${name}`, isError: false };
@@ -81,5 +82,44 @@ describe("runChatTurn", () => {
     expect(await run("max_tokens", text("Você tem R$"))).toEqual({ status: "stopped", reason: "cut_off", toolsUsed: [] });
     expect(await run("end_turn")).toEqual({ status: "stopped", reason: "no_answer", toolsUsed: [] });
     expect(await run("pause_turn", text("  "))).toEqual({ status: "stopped", reason: "no_answer", toolsUsed: [] });
+  });
+
+  it("runs at most the allowed number of tools for one message and refuses the rest without running them", async () => {
+    const many = Array.from({ length: MAX_TOOL_CALLS + 3 }, (_, i) => toolUse(`t${i}`, "get_summary"));
+    const model = scriptedModel(reply("tool_use", ...many), reply("end_turn", text("Pronto.")));
+    const toolbox = fakeToolbox();
+
+    const result = await runChatTurn(model, toolbox, "sistema", HISTORY);
+
+    expect(toolbox.calls).toHaveLength(MAX_TOOL_CALLS);
+    expect(result).toMatchObject({ status: "answered", toolsUsed: Array(MAX_TOOL_CALLS).fill("get_summary") });
+    const answers = model.requests[1].messages[2].content as { content: string; is_error: boolean }[];
+    expect(answers).toHaveLength(MAX_TOOL_CALLS + 3);
+    expect(answers.slice(MAX_TOOL_CALLS)).toEqual(many.slice(MAX_TOOL_CALLS).map((block) => ({ type: "tool_result", tool_use_id: (block as { id: string }).id, content: TOOL_LIMIT_MESSAGE, is_error: true })));
+  });
+
+  it("keeps the tool limit across model calls of the same message", async () => {
+    const batch = (n: number) => reply("tool_use", ...Array.from({ length: 5 }, (_, i) => toolUse(`b${n}-${i}`, "get_summary")));
+    const model = scriptedModel(batch(1), batch(2), batch(3), reply("end_turn", text("Pronto.")));
+    const toolbox = fakeToolbox();
+
+    await runChatTurn(model, toolbox, "sistema", HISTORY);
+
+    expect(toolbox.calls).toHaveLength(MAX_TOOL_CALLS);
+  });
+
+  it("lets only a couple of changes through per message, wherever they come in the batch", async () => {
+    const asked = reply("tool_use", toolUse("w1", "create_expense"), toolUse("r1", "get_summary"), toolUse("w2", "create_income"), toolUse("w3", "create_category"), toolUse("r2", "get_summary"));
+    const model = scriptedModel(asked, reply("tool_use", toolUse("w4", "create_expense")), reply("end_turn", text("Pronto.")));
+    const toolbox = fakeToolbox();
+
+    await runChatTurn(model, toolbox, "sistema", HISTORY);
+
+    expect(MAX_WRITES_PER_MESSAGE).toBe(2);
+    expect(toolbox.calls.map((call) => call.name)).toEqual(["create_expense", "get_summary", "create_income", "get_summary"]);
+    const first = model.requests[1].messages[2].content as { tool_use_id: string; content: string; is_error: boolean }[];
+    expect(first.find((answer) => answer.tool_use_id === "w3")).toMatchObject({ content: WRITE_LIMIT_MESSAGE, is_error: true });
+    const second = model.requests[2].messages[4].content as { content: string; is_error: boolean }[];
+    expect(second).toEqual([{ type: "tool_result", tool_use_id: "w4", content: WRITE_LIMIT_MESSAGE, is_error: true }]);
   });
 });
