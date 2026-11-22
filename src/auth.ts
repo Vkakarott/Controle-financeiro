@@ -3,6 +3,7 @@ import Credentials from "next-auth/providers/credentials";
 import { prisma } from "@/lib/prisma";
 import { authorizeSignIn, clientVisibleUser } from "@/server/auth/authorize-sign-in";
 import { clientIp } from "@/server/auth/client-ip";
+import { getEnv } from "@/server/env";
 
 const THIRTY_DAYS_IN_SECONDS = 30 * 24 * 60 * 60;
 
@@ -14,7 +15,8 @@ export const { auth, signIn, signOut, handlers } = NextAuth({
         password: { label: "Senha", type: "password" },
       },
       async authorize(credentials, request) {
-        const outcome = await authorizeSignIn(prisma, credentials, clientIp(request.headers), new Date());
+        const ip = clientIp(request.headers, getEnv().TRUSTED_PROXY_HOPS);
+        const outcome = await authorizeSignIn(prisma, credentials, ip, new Date());
         return clientVisibleUser(outcome);
       },
     }),

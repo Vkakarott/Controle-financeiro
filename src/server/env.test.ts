@@ -24,4 +24,16 @@ describe("parseEnv", () => {
   it("rejects an unknown log level", () => {
     expect(() => parseEnv({ ...valid, LOG_LEVEL: "loud" })).toThrow(/LOG_LEVEL/);
   });
+
+  it("trusts no proxy unless told to", () => {
+    expect(parseEnv(valid).TRUSTED_PROXY_HOPS).toBe(0);
+    expect(parseEnv({ ...valid, TRUSTED_PROXY_HOPS: "" }).TRUSTED_PROXY_HOPS).toBe(0);
+    expect(parseEnv({ ...valid, TRUSTED_PROXY_HOPS: "2" }).TRUSTED_PROXY_HOPS).toBe(2);
+  });
+
+  it("rejects a trusted proxy count that is not a small whole number", () => {
+    for (const value of ["true", "-1", "1.5", "11"]) {
+      expect(() => parseEnv({ ...valid, TRUSTED_PROXY_HOPS: value })).toThrow(/TRUSTED_PROXY_HOPS/);
+    }
+  });
 });

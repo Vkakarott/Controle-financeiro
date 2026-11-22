@@ -1,12 +1,21 @@
-const MAX_LENGTH = 64;
+import { isIP } from "node:net";
+
+/** One shared key for every client whose address cannot be established. */
+export const UNKNOWN_CLIENT = "unknown";
 
 /**
- * The client's address as reported by the proxy in front of the app. On Vercel the platform sets
- * `x-forwarded-for` itself, so its first entry is the client. Without a trusted proxy the header can
- * be forged; the per-account limit still holds in that case.
+ * The client's address for the per-address sign-in limit.
+ *
+ * `x-forwarded-for` is whatever the client sent unless a proxy we trust wrote it, so by default
+ * (`trustedProxyHops` = 0) it is ignored and every client shares `UNKNOWN_CLIENT`. With N trusted
+ * proxies in front of the app, each one appends the address it received the request from, so the
+ * client is the Nth entry counting from the right; anything to the left of it is client-supplied.
+ * An entry that is missing or is not an IP address also falls back to `UNKNOWN_CLIENT`.
  */
-export function clientIp(headers: Headers): string {
-  const forwarded = headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  const address = forwarded || headers.get("x-real-ip")?.trim();
-  return address ? address.slice(0, MAX_LENGTH) : "unknown";
+export function clientIp(headers: Headers, trustedProxyHops: number): string {
+  if (trustedProxyHops < 1) return UNKNOWN_CLIENT;
+
+  const chain = (headers.get("x-forwarded-for") ?? "").split(",").map((entry) => entry.trim());
+  const candidate = chain[chain.length - trustedProxyHops];
+  return candidate && isIP(candidate) !== 0 ? candidate.toLowerCase() : UNKNOWN_CLIENT;
 }
