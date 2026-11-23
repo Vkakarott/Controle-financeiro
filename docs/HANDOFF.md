@@ -6,15 +6,15 @@ Branch local: `feat/redesign-phase-0` (nada foi enviado a remoto).
 ## Estado atual (22/11/2026)
 
 - Concluídos: fase 0, domínio (1.1 a 1.9), banco e serviços (1.10 a 1.16), painel (1.17 a 1.22), MCP com token pessoal, limite de tentativas do login, painel no celular (cartões), as correções de quatro revisões e, em 22/11, as três rodadas da revisão do Codex sobre o limite do login (terminadas em GO) o banco de produção na Neon e o cadastro público com isolamento de dados por usuário. O chat interno, que chegou a ser implementado em 22/11, foi removido a pedido do dono e não é escopo.
-- Último commit de código: `6f4d84f` (remoção do chat interno). Tudo é local; nada foi enviado a remoto.
-- 539 testes passando (Vitest, unitários e de integração), lint sem erros (1 aviso antigo em `src/components/ui/chart.tsx`), `tsc` e `npm run build` limpos.
-- Migrações, estado conferido no banco em 22/11 (a pasta `prisma/migrations` tem 7):
-  - **`finance` local:** 6 aplicadas, de `user_baseline` a `login_throttle`. A sétima, `multi_user`, **não** foi aplicada. O banco tem 1 usuário, ainda tem o índice `User_single_owner_key` e nenhuma tabela tem `userId`.
-  - **Neon (projeto `controle-financeiro`):** as mesmas 6 aplicadas em 22/11; `multi_user` **não** foi aplicada. Não reconferido depois disso.
+- Último commit de código: `9ef76b1` (testes do `optionalMoney`). A branch foi publicada no `origin` em 22/11 até `a4dada0`; os commits seguintes são locais até nova revisão.
+- 542 testes passando (Vitest, unitários e de integração), lint sem erros (1 aviso antigo em `src/components/ui/chart.tsx`), `tsc` e `npm run build` limpos.
+- Migrações, estado conferido no banco (a pasta `prisma/migrations` tem 7):
+  - **`finance` local:** as 7 aplicadas. A `multi_user` foi aplicada em 22/11 à noite com `prisma migrate deploy`, depois de backup em `~/Documents/backups/finance_pre-multi-user_20261122-213437.dump`. O banco tinha 1 usuário e nenhuma linha nas tabelas de domínio; depois dela, 11 tabelas têm `userId`, o índice `User_single_owner_key` não existe mais e `prisma migrate diff` contra o `schema.prisma` não mostra diferença.
+  - **Neon (projeto `controle-financeiro`):** 6 aplicadas em 22/11; `multi_user` **não** foi aplicada (o dono ainda não autorizou). Não reconferido depois disso.
   - **`finance_test` local:** as 7 aplicadas (a suíte aplica sozinha).
   - As migrações do chat (`chat_usage`, `chat_enabled`, `chat_hold`) nunca foram aplicadas no `finance` nem na Neon, e não existem mais na pasta.
-  - O código atual não funciona contra um banco sem a `multi_user`.
-- Não feito, por depender do dono: aplicar `multi_user` no `finance` e na Neon, OAuth do MCP, publicação (domínio HTTPS) e provedor de e-mail (verificação e recuperação de senha).
+  - O código atual não funciona contra um banco sem a `multi_user`: funciona no `finance` local, não na Neon.
+- Não feito, por depender do dono: aplicar `multi_user` na Neon, OAuth do MCP, publicação (domínio HTTPS) e provedor de e-mail (verificação e recuperação de senha).
 
 ## O que foi feito
 
@@ -125,7 +125,7 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 - **O outro projeto Neon da conta é do app de transcrição e não deve ser usado por este projeto.** Em 22/11 o `.env.neon` apontava para ele por engano; só houve leitura (status e contagem de tabelas) e nada foi aplicado lá.
 - A URL de conexão fica só em `.env.neon`, na raiz, coberto pelo `.gitignore` (`.env*`). Não registrar URL, host nem senha neste arquivo.
 - O `prisma migrate` deve usar a conexão direta (sem `-pooler` no host), via `DIRECT_URL`; a `DATABASE_URL` do app pode ser a pooled. No `.env.neon` está só a pooled; o deploy de 22/11 derivou a direta na hora.
-- No `finance` local, as 4 migrações que faltavam **naquele momento** (`category_name_ci`, `access_tokens`, `single_owner` e `login_throttle`) foram aplicadas em 22/11, com backup prévio em `~/Documents/backups/finance_pre-migrate_20261122-180149.dump`. Com isso ele ficou com 6 migrações. A `multi_user`, criada depois, não está entre elas e continua pendente nesse banco.
+- No `finance` local, as 4 migrações que faltavam **naquele momento** (`category_name_ci`, `access_tokens`, `single_owner` e `login_throttle`) foram aplicadas em 22/11, com backup prévio em `~/Documents/backups/finance_pre-migrate_20261122-180149.dump`. Com isso ele ficou com 6 migrações. A `multi_user`, criada depois, não está entre elas; foi aplicada nesse banco mais tarde, em 22/11 à noite.
 
 **Cadastro público e dados por usuário (22/11)**
 - `cd62c99` — desenho (seção "Desenho: cadastro público e vários usuários").
@@ -199,7 +199,7 @@ Substitui a premissa de dono único. Esta seção é o desenho, já ajustado ao 
 **Migração**
 - Remove `User_single_owner_key`, cria `userId` nas tabelas, preenche com o único usuário existente, torna obrigatório e cria chaves e índices. Nenhuma linha é apagada.
 - Se houver dados e nenhum usuário, ou dados e mais de um usuário, a migração para com erro em vez de adivinhar o dono.
-- A `multi_user` foi aplicada só no banco de teste local (`finance_test`); **não** no `finance` do dono nem na Neon.
+- A `multi_user` foi aplicada no banco de teste local (`finance_test`) e, em 22/11 à noite, no `finance` local do dono; **não** na Neon.
 
 **Consequências que mudam o que já existia**
 - `seed:owner` deixa de ser necessário (o cadastro cria usuários).
@@ -308,13 +308,13 @@ Substitui a premissa de dono único. Esta seção é o desenho, já ajustado ao 
 
 ## Pendências
 
-- **Aplicar a migração `multi_user` (depende do dono):** `npx prisma migrate deploy` no `finance` local e depois na Neon (projeto `controle-financeiro`), com backup antes. No `finance` os dados existentes vão para o único usuário. Na Neon o banco está sem usuários e sem dados, então ela só muda a estrutura; a primeira conta é criada depois em `/signup`. A Neon precisa permitir `CREATE EXTENSION btree_gist`.
+- **Aplicar a migração `multi_user` na Neon (depende do dono; ainda não autorizado):** `npx prisma migrate deploy` contra o projeto `controle-financeiro`, pela conexão direta. Em 22/11 esse banco estava sem usuários e sem dados, então ela só muda a estrutura; a primeira conta é criada depois em `/signup`. A Neon precisa permitir `CREATE EXTENSION btree_gist`. No `finance` local ela já foi aplicada.
 - **Verificação de e-mail e recuperação de senha (depende do dono escolher um provedor de e-mail):** não implementadas, porque o projeto não tem provedor documentado. Enquanto não existirem: (1) quem cadastra um e-mail e depois tenta entrar com a senha escolhida descobre se o e-mail já tinha conta — a enumeração cadastro→login é inerente sem verificação, e o cadastro em si responde igual nos dois casos; (2) contas podem ser criadas com e-mails de terceiros; (3) quem esquecer a senha não recupera a conta.
 - **Tela de tokens do MCP:** hoje só pelo script `npm run token`.
 - **Limite de cadastro na borda:** o limite por endereço depende de `TRUSTED_PROXY_HOPS`; convém também um limite de requisições no provedor (Vercel) antes de divulgar o endereço.
 - **Senha do role da Neon (se o dono quiser):** a URL de conexão passou pelo histórico da sessão do agente em 22/11. Para invalidá-la, redefinir a senha do role no console da Neon e atualizar o `.env.neon`.
 - **Variáveis na publicação:** `DATABASE_URL` (pooled), `DIRECT_URL` (direta, sem `-pooler`), `AUTH_SECRET` e `TRUSTED_PROXY_HOPS=1`.
-- **Revisão pendente (Codex):** cadastro e isolamento `cd62c99`, `80a6b87`, `88b28ee`, `6e943b2`, `47a740d`; correções `2255cc3`, `d39490b`, `a57b13f`, `6ddc379`, `ee991dd`; e o commit de remoção do chat (o seguinte a `ee991dd`).
+- **Revisão pendente (Codex):** cadastro e isolamento `cd62c99`, `80a6b87`, `88b28ee`, `6e943b2`, `47a740d`; correções `2255cc3`, `d39490b`, `a57b13f`, `6ddc379`, `ee991dd`; (todos já revisados, GO em `a4dada0`). Aguardando revisão: `9ef76b1` e o commit que registra a `multi_user` no `finance` local.
 - **Sem testes de componentes React:** a lógica está em funções puras testadas; a interface foi conferida manualmente no navegador.
 - **OAuth do MCP (bloqueado no dono):** confirmar a política de OAuth do conector do ChatGPT antes de implementar. Também é preciso decidir onde o app fica publicado (domínio HTTPS), porque o OAuth depende da URL pública.
 - **Publicação:** o endpoint MCP só deve ficar exposto com HTTPS. **Definir `TRUSTED_PROXY_HOPS=1` na Vercel** (ou atrás de um único proxy reverso); sem isso o login fica só com o limite por conta e o cadastro com um teto compartilhado. Nunca definir com o app acessível direto, sem proxy.
