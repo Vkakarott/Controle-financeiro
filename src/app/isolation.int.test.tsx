@@ -34,6 +34,7 @@ import { setInvoiceStartDayAction } from "@/app/actions/settings";
 import type { Result } from "@/domain/result";
 import { IDLE, type ActionState } from "@/lib/action-state";
 import { prisma } from "@/lib/prisma";
+import { today } from "@/server/clock";
 import type { UserDb } from "@/server/db/user-db";
 import { createCategory } from "@/server/services/categories";
 import { createExpense } from "@/server/services/expenses";
@@ -64,9 +65,9 @@ async function idOf<T extends { id: string }>(call: Promise<Result<{ value: T }>
   return receipt.value.value.id;
 }
 
-// Dates around the real "today", because the pages read the real clock.
-const iso = (date: Date): string => date.toISOString().slice(0, 10);
-const TODAY = iso(new Date());
+// The real "today" as the app sees it (the day in São Paulo, not in UTC), because the pages and
+// the actions read the real clock.
+const TODAY = today();
 
 async function seed(db: UserDb, who: string): Promise<Owned> {
   await setOpeningBalance(db, "open", { balanceCents: 1_000_000, date: TODAY }, TODAY);
