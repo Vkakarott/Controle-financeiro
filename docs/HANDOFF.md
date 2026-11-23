@@ -6,9 +6,14 @@ Branch local: `feat/redesign-phase-0` (nada foi enviado a remoto).
 ## Estado atual (22/11/2026)
 
 - Concluídos: fase 0, domínio (1.1 a 1.9), banco e serviços (1.10 a 1.16), painel (1.17 a 1.22), MCP com token pessoal, limite de tentativas do login, painel no celular (cartões), as correções de quatro revisões e, em 22/11, as três rodadas da revisão do Codex sobre o limite do login (terminadas em GO) o banco de produção na Neon e o cadastro público com isolamento de dados por usuário. O chat interno, que chegou a ser implementado em 22/11, foi removido a pedido do dono e não é escopo.
-- Último commit de código: o que traz esta versão do arquivo (remoção do chat interno, depois de `ee991dd`); a documentação vai no mesmo commit. Tudo é local; nada foi enviado a remoto.
+- Último commit de código: `6f4d84f` (remoção do chat interno). Tudo é local; nada foi enviado a remoto.
 - 539 testes passando (Vitest, unitários e de integração), lint sem erros (1 aviso antigo em `src/components/ui/chart.tsx`), `tsc` e `npm run build` limpos.
-- Banco de produção: projeto Neon `controle-financeiro` criado em 22/11, com 6 migrações aplicadas. **A sétima, `multi_user`, não foi aplicada na Neon nem no `finance` local**: só em bancos de teste. O código atual não funciona contra um banco sem ela.
+- Migrações, estado conferido no banco em 22/11 (a pasta `prisma/migrations` tem 7):
+  - **`finance` local:** 6 aplicadas, de `user_baseline` a `login_throttle`. A sétima, `multi_user`, **não** foi aplicada. O banco tem 1 usuário, ainda tem o índice `User_single_owner_key` e nenhuma tabela tem `userId`.
+  - **Neon (projeto `controle-financeiro`):** as mesmas 6 aplicadas em 22/11; `multi_user` **não** foi aplicada. Não reconferido depois disso.
+  - **`finance_test` local:** as 7 aplicadas (a suíte aplica sozinha).
+  - As migrações do chat (`chat_usage`, `chat_enabled`, `chat_hold`) nunca foram aplicadas no `finance` nem na Neon, e não existem mais na pasta.
+  - O código atual não funciona contra um banco sem a `multi_user`.
 - Não feito, por depender do dono: aplicar `multi_user` no `finance` e na Neon, OAuth do MCP, publicação (domínio HTTPS) e provedor de e-mail (verificação e recuperação de senha).
 
 ## O que foi feito
@@ -120,7 +125,7 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 - **O outro projeto Neon da conta é do app de transcrição e não deve ser usado por este projeto.** Em 22/11 o `.env.neon` apontava para ele por engano; só houve leitura (status e contagem de tabelas) e nada foi aplicado lá.
 - A URL de conexão fica só em `.env.neon`, na raiz, coberto pelo `.gitignore` (`.env*`). Não registrar URL, host nem senha neste arquivo.
 - O `prisma migrate` deve usar a conexão direta (sem `-pooler` no host), via `DIRECT_URL`; a `DATABASE_URL` do app pode ser a pooled. No `.env.neon` está só a pooled; o deploy de 22/11 derivou a direta na hora.
-- No `finance` local, as 4 migrações que faltavam foram aplicadas em 22/11, com backup prévio em `~/Documents/backups/finance_pre-migrate_20261122-180149.dump`.
+- No `finance` local, as 4 migrações que faltavam **naquele momento** (`category_name_ci`, `access_tokens`, `single_owner` e `login_throttle`) foram aplicadas em 22/11, com backup prévio em `~/Documents/backups/finance_pre-migrate_20261122-180149.dump`. Com isso ele ficou com 6 migrações. A `multi_user`, criada depois, não está entre elas e continua pendente nesse banco.
 
 **Cadastro público e dados por usuário (22/11)**
 - `cd62c99` — desenho (seção "Desenho: cadastro público e vários usuários").
@@ -148,7 +153,7 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 - Um chat dentro do app (página `/chat`, conversa com o Claude pela API da Anthropic) foi implementado em 22/11 a partir de um pedido repassado ao agente e do item "Chat integrado" que constava em "Próxima etapa" deste arquivo. O dono informou depois que nunca pediu esse chat. **Ele foi removido e não é escopo do projeto.** Não reimplementar sem pedido explícito do dono.
 - A remoção é um commit novo, sem `git revert` e sem reescrever o histórico. Os commits do chat continuam no histórico da branch: `d94a3ec`, `bff1bb3`, `09fab6c`, `edcb6d9`, `15d3ae3`, `a46c279`, `2f3cc80`, `4ee015e`, `18fb750`, `941504c`, `8f44f69`, `6f3abf1`, `726845b`, `43cf057`, `400d68c`, `05cfd04` e `f60d5fb`.
 - Saiu: `src/chat/`, a página `/chat` e o link no menu, `src/app/actions/chat.ts`, `src/components/chat/`, `src/server/auth/chat-access.ts`, `scripts/chat-access.ts` e os scripts `chat:*`, os modelos `ChatUsage` e `ChatHold` e o campo `User.chatEnabled`, as variáveis `ANTHROPIC_API_KEY` e `CHAT_*`, a dependência `@anthropic-ai/sdk` e as migrações `chat_usage`, `chat_enabled` e `chat_hold`.
-- As três migrações do chat só tinham sido aplicadas em bancos de teste, nunca no `finance` nem na Neon; por isso foram apagadas da pasta em vez de desfeitas por outra migração. **Um banco de teste que as tenha recebido precisa ser recriado** (as tabelas do chat ficariam nele e os testes falham).
+- As três migrações do chat só tinham sido aplicadas em bancos de teste (`finance_test` e um banco de teste temporário), nunca no `finance` nem na Neon (conferido no `finance` em 22/11: nenhuma delas consta em `_prisma_migrations`); por isso foram apagadas da pasta em vez de desfeitas por outra migração. **Um banco de teste que as tenha recebido precisa ser recriado** (as tabelas do chat ficariam nele e os testes falham).
 - Ficou: o cadastro multiusuário, a migração `multi_user`, o isolamento por usuário e `src/mcp/in-memory.ts` (usado pelos testes do MCP). O MCP externo com token pessoal não mudou.
 - Nenhuma chamada paga à API da Anthropic chegou a ser feita: o chat nunca rodou com chave válida.
 - `ee991dd` — correção à parte, encontrada ao rodar a suíte à noite: o teste de isolamento das páginas e ações usava a data em UTC, e o app usa a data de São Paulo; depois das 21h as duas diferem.
@@ -190,7 +195,7 @@ Substitui a premissa de dono único. Esta seção é o desenho, já ajustado ao 
 **Migração**
 - Remove `User_single_owner_key`, cria `userId` nas tabelas, preenche com o único usuário existente, torna obrigatório e cria chaves e índices. Nenhuma linha é apagada.
 - Se houver dados e nenhum usuário, ou dados e mais de um usuário, a migração para com erro em vez de adivinhar o dono.
-- Aplicada só no banco de teste local; **não** no `finance` do dono nem na Neon.
+- A `multi_user` foi aplicada só no banco de teste local (`finance_test`); **não** no `finance` do dono nem na Neon.
 
 **Consequências que mudam o que já existia**
 - `seed:owner` deixa de ser necessário (o cadastro cria usuários).
