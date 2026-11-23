@@ -1,7 +1,7 @@
 # Handoff da sessão
 
 Redesenho do Controle-financeiro: painel financeiro pessoal conversacional (app web + MCP), com cadastro público e dados separados por usuário.
-Branch local: `feat/redesign-phase-0` (nada foi enviado a remoto).
+Branch local: `feat/redesign-phase-0`; publicada no `origin` até `a4dada0` (os commits seguintes são locais).
 
 ## Estado atual (22/11/2026)
 
@@ -139,7 +139,7 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 - `47a740d` — testes de isolamento com dois usuários: serviços (14 comandos com ids alheios, todos recusados como não encontrado e sem alterar nada do outro), leitura, painel, configurações, ajustes, chaves de idempotência, faturas, fila de comandos, ferramentas do MCP e endpoint do MCP com um token por usuário.
 - Outros testes novos: o cliente com escopo (`user-db.test.ts`, `user-db.int.test.ts`, que também confere que a lista de tabelas com escopo é exatamente a das tabelas com coluna `userId`), a migração aplicada a um banco descartável com os dados de hoje (`multi-user-migration.int.test.ts`), cadastro e tokens por usuário.
 - Verificado com `next start` contra o `finance_test`: cadastro de duas contas pela página; cadastro repetido do mesmo e-mail recebe a mesma mensagem e não troca a senha (a senha nova não entra); senha curta mostra o erro; cada conta vê só a própria categoria em `/categorias`; `/signup` com sessão redireciona.
-- 562 testes passando.
+- 542 testes passando.
 
 **Correções da revisão do Codex no multiusuário (22/11)**
 - `d39490b` — achado médio 1 do multiusuário: endereço desconhecido (`TRUSTED_PROXY_HOPS=0`, ou cabeçalho inválido) não tem mais limite por endereço no login; vale só o limite por conta. Antes, 20 tentativas de uma pessoa bloqueavam o login de todos por 1 hora. No cadastro, o endereço desconhecido passou a usar um teto compartilhado de 100 por hora no lugar dos 5 (retirado depois em `6ddc379`). O log avisa uma vez por processo: "Client address unknown: per-address limits are relaxed. Behind a proxy, set TRUSTED_PROXY_HOPS."
