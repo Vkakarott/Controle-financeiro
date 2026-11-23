@@ -6,7 +6,6 @@ import { ModeToggle } from "@/components/ToggleTheme";
 
 const NAV = [
   { href: "/", label: "Painel" },
-  { href: "/chat", label: "Chat" },
   { href: "/faturas", label: "Faturas" },
   { href: "/recorrentes", label: "Recorrentes" },
   { href: "/parcelamentos", label: "Parcelamentos" },

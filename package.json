@@ -11,13 +11,9 @@
     "test:watch": "vitest",
     "seed:owner": "tsx scripts/seed-owner.ts",
     "postinstall": "prisma generate",
-    "token": "tsx scripts/token.ts",
-    "chat:enable": "tsx scripts/chat-access.ts enable",
-    "chat:disable": "tsx scripts/chat-access.ts disable",
-    "chat:list": "tsx scripts/chat-access.ts list"
+    "token": "tsx scripts/token.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "1.12.0",
     "@hookform/resolvers": "^7.0.6",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@prisma/adapter-pg": "^7.10.1",
