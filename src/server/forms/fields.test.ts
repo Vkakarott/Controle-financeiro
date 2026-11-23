@@ -25,6 +25,24 @@ describe("form fields", () => {
     expect(codeOf(money(form({ v: "99.999.999,99" }), "v", "o valor"))).toBe("amount_too_large");
   });
 
+  it("reads an optional money field exactly like a required one once it is filled", () => {
+    expect(optionalMoney(form({}), "v", "o valor pago")).toEqual(ok(null));
+    expect(optionalMoney(form({ v: "   " }), "v", "o valor pago")).toEqual(ok(null));
+    expect(optionalMoney(form({ v: "1.234,56" }), "v", "o valor pago")).toEqual(ok(123_456));
+    expect(codeOf(optionalMoney(form({ v: "abc" }), "v", "o valor pago"))).toBe("invalid_amount");
+  });
+
+  it("keeps amount_too_large for an optional money field, with the same message as a required one", () => {
+    const required = money(form({ v: "99.999.999,99" }), "v", "o valor pago");
+    const optional = optionalMoney(form({ v: "99.999.999,99" }), "v", "o valor pago");
+
+    expect(codeOf(optional)).toBe("amount_too_large");
+    expect(optional).toEqual(required);
+    // Just above the largest amount the database stores.
+    expect(codeOf(optionalMoney(form({ v: "21.474.836,48" }), "v", "o valor pago"))).toBe("amount_too_large");
+    expect(optionalMoney(form({ v: "21.474.836,47" }), "v", "o valor pago")).toEqual(ok(2_147_483_647));
+  });
+
   it("reads ISO dates from date inputs", () => {
     expect(date(form({ d: "2026-11-15" }), "d", "a data")).toEqual(ok("2026-11-15"));
     expect(codeOf(date(form({ d: "15/11/2026" }), "d", "a data"))).toBe("invalid_date");

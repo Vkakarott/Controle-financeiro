@@ -159,6 +159,10 @@ claude mcp add --transport http financeiro https://<host>/api/mcp --header "Auth
 - `ee991dd` — correção à parte, encontrada ao rodar a suíte à noite: o teste de isolamento das páginas e ações usava a data em UTC, e o app usa a data de São Paulo; depois das 21h as duas diferem.
 - 539 testes passando.
 
+**`optionalMoney`: achado baixo do Antigravity encerrado (23/11)**
+- O achado dizia que `optionalMoney` (`src/server/forms/fields.ts`) trocava `amount_too_large` por `invalid_amount` nos campos de valor pago e recebido. Conferido: não troca. Ela delega a `money`, que preserva `amount_too_large` desde `deeadbf`; o código não precisou mudar.
+- Faltava só o teste. Acrescentados em `fields.test.ts` (campo opcional preenchido se comporta como o obrigatório, inclusive no limite de R$ 21.474.836,47) e em `entries.test.ts` (formulários de pagamento e de recebimento).
+
 **Painel no celular (`d783e4b`)**
 - Abaixo de `md` (768 px), as tabelas de despesas e entradas da fatura viram um cartão por lançamento, com o nome da coluna acima de cada valor (`data-label`). É a mesma marcação da tabela, só com CSS: o menu "Ações" existe uma vez por linha.
 - No cartão, o painel de "Ações" abre dentro do fluxo, em largura total (`Disclosure` com `inlineOnNarrow`); no desktop continua flutuante. Só as ações de lançamento usam a opção.
@@ -311,7 +315,6 @@ Substitui a premissa de dono único. Esta seção é o desenho, já ajustado ao 
 - **Senha do role da Neon (se o dono quiser):** a URL de conexão passou pelo histórico da sessão do agente em 22/11. Para invalidá-la, redefinir a senha do role no console da Neon e atualizar o `.env.neon`.
 - **Variáveis na publicação:** `DATABASE_URL` (pooled), `DIRECT_URL` (direta, sem `-pooler`), `AUTH_SECRET` e `TRUSTED_PROXY_HOPS=1`.
 - **Revisão pendente (Codex):** cadastro e isolamento `cd62c99`, `80a6b87`, `88b28ee`, `6e943b2`, `47a740d`; correções `2255cc3`, `d39490b`, `a57b13f`, `6ddc379`, `ee991dd`; e o commit de remoção do chat (o seguinte a `ee991dd`).
-- **`optionalMoney` (achado baixo do Antigravity):** `src/server/forms/fields.ts:31` troca `amount_too_large` por `invalid_amount` nos campos de valor pago e recebido do painel, e falta o teste. O MCP não é afetado. Correção de uma linha, igual à de `money`.
 - **Sem testes de componentes React:** a lógica está em funções puras testadas; a interface foi conferida manualmente no navegador.
 - **OAuth do MCP (bloqueado no dono):** confirmar a política de OAuth do conector do ChatGPT antes de implementar. Também é preciso decidir onde o app fica publicado (domínio HTTPS), porque o OAuth depende da URL pública.
 - **Publicação:** o endpoint MCP só deve ficar exposto com HTTPS. **Definir `TRUSTED_PROXY_HOPS=1` na Vercel** (ou atrás de um único proxy reverso); sem isso o login fica só com o limite por conta e o cadastro com um teto compartilhado. Nunca definir com o app acessível direto, sem proxy.

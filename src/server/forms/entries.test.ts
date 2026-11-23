@@ -49,3 +49,11 @@ describe("income forms", () => {
     });
   });
 });
+
+describe("amounts too large in the paid and received fields", () => {
+  it("are reported as too large, not as invalid", () => {
+    expect(parsePayment(formOf({ id: "e1", paidAt: "2026-11-15", paidAmount: "99.999.999,99" }))).toMatchObject({ ok: false, error: { code: "amount_too_large" } });
+    expect(parseReceipt(formOf({ id: "i1", receivedAt: "2026-11-05", receivedAmount: "99.999.999,99" }))).toMatchObject({ ok: false, error: { code: "amount_too_large" } });
+    expect(parsePayment(formOf({ id: "e1", paidAt: "2026-11-15", paidAmount: "abc" }))).toMatchObject({ ok: false, error: { code: "invalid_amount" } });
+  });
+});
