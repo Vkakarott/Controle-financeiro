@@ -15,7 +15,16 @@ describe("SignUpForm", () => {
     expect(html).not.toContain('role="alert"');
   });
 
+  it("labels every field and describes the password rule", () => {
+    const html = render("idle");
+    for (const id of ["signup-name", "signup-email", "signup-password"]) {
+      expect(html).toContain(`for="${id}"`);
+      expect(html).toContain(`id="${id}"`);
+    }
+    expect(html).toContain('aria-describedby="signup-password-hint"');
+  });
+
   it("shows a validation message", () => {
-    expect(render("error", "E-mail inválido.")).toContain('<p role="alert" class="text-xs text-[var(--text-error)]">E-mail inválido.</p>');
+    expect(render("error", "E-mail inválido.")).toMatch(/<p role="alert"[^>]*>[\s\S]*E-mail inválido\.[\s\S]*<\/p>/);
   });
 });

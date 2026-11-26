@@ -1,12 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, type JSX } from "react";
 import { useRouter } from "next/navigation";
 import { signIn } from "next-auth/react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
+import { AuthShell } from "@/components/auth/auth-shell";
+import { AuthField } from "@/components/auth/auth-field";
+import { FormAlert } from "@/components/auth/form-alert";
+import { SubmitButton } from "@/components/auth/submit-button";
 
 const schema = z.object({
   email: z.email("E-mail inválido."),
@@ -19,14 +23,10 @@ type SignInForm = z.infer<typeof schema>;
 // wrong password, so the page cannot tell them apart either.
 const SIGN_IN_FAILED = "E-mail ou senha incorretos.";
 
-export default function SignInPage() {
+function useSignIn() {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
-  const {
-    register,
-    handleSubmit,
-    formState: { errors, isSubmitting },
-  } = useForm<SignInForm>({ resolver: zodResolver(schema) });
+  const form = useForm<SignInForm>({ resolver: zodResolver(schema) });
 
   const onSubmit = async (data: SignInForm) => {
     setError(null);
@@ -40,40 +40,32 @@ export default function SignInPage() {
     router.refresh();
   };
 
+  return { form, error, onSubmit: form.handleSubmit(onSubmit) };
+}
+
+const FOOTER = (
+  <>
+    Não tem conta?{" "}
+    <Link href="/signup" className="font-medium text-[var(--auth-text)] underline-offset-4 transition-colors hover:underline">
+      Criar conta
+    </Link>
+  </>
+);
+
+export default function SignInPage(): JSX.Element {
+  const { form, error, onSubmit } = useSignIn();
+  const { register, formState: { errors, isSubmitting } } = form;
+
   return (
-    <main className="flex min-h-screen items-center justify-center">
-      <div className="flex flex-col items-center rounded-3xl border border-[var(--zinc)] bg-[var(--background1)] px-24 py-12 shadow-md">
-        <h1 className="mb-7 text-2xl font-semibold">Entrar</h1>
-        <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col" noValidate>
-          <input
-            type="email"
-            placeholder="E-mail"
-            autoComplete="username"
-            {...register("email")}
-            className="rounded-md border border-[var(--zinc)] bg-transparent px-4 py-2 shadow-md"
-          />
-          {errors.email && <p className="text-xs text-[var(--text-error)]">{errors.email.message}</p>}
-          <input
-            type="password"
-            placeholder="Senha"
-            autoComplete="current-password"
-            {...register("password")}
-            className="mt-4 rounded-md border border-[var(--zinc)] bg-transparent px-4 py-2 shadow-md"
-          />
-          {errors.password && <p className="text-xs text-[var(--text-error)]">{errors.password.message}</p>}
-          {error && <p className="mt-2 text-xs text-[var(--text-error)]">{error}</p>}
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            className="my-4 rounded bg-[var(--primary-color)] py-1 text-[var(--zinc)] disabled:opacity-60"
-          >
-            Entrar
-          </button>
-        </form>
-        <Link href="/signup" className="text-sm underline">
-          Criar conta
-        </Link>
-      </div>
-    </main>
+    <AuthShell title="Entrar" subtitle="Acesse seu controle financeiro." footer={FOOTER}>
+      <form onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
+        <AuthField id="signin-email" label="E-mail" type="email" placeholder="voce@exemplo.com" autoComplete="username" error={errors.email?.message} {...register("email")} />
+        <AuthField id="signin-password" label="Senha" type="password" autoComplete="current-password" error={errors.password?.message} {...register("password")} />
+        {error && <FormAlert message={error} />}
+        <SubmitButton pending={isSubmitting} pendingLabel="Entrando…">
+          Entrar
+        </SubmitButton>
+      </form>
+    </AuthShell>
   );
 }
